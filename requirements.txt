@@ -1,0 +1,7 @@
+mujoco>=4.0
+numpy
+scipy
+matplotlib
+optuna
+gymnasium
+pytest

@@ -1,0 +1,133 @@
+"""Reference trajectories shared by every controller.
+
+Task-space paths (end-effector position, fixed tool orientation) are converted
+offline to joint references q_ref, qd_ref, qdd_ref with damped-least-squares IK,
+so all controllers - classical or learned - receive identical joint references
+and an identical preview of the future.
+
+Every reference starts at rest (quintic speed ramp) so tracking error at t = 0
+reflects control, not an impossible initial condition.
+"""
+from __future__ import annotations
+
+import dataclasses
+
+import mujoco
+import numpy as np
+
+from .model import HOME_Q, NOMINAL, VELOCITY_LIMITS, build_model
+
+REF_DT = 0.001  # reference sampled at the physics rate
+
+
+@dataclasses.dataclass
+class Reference:
+    t: np.ndarray        # (N,)
+    q: np.ndarray        # (N, 6) joint positions
+    qd: np.ndarray       # (N, 6)
+    qdd: np.ndarray      # (N, 6)
+    p: np.ndarray        # (N, 3) TCP position (task-space target)
+    name: str = ""
+
+    @property
+    def duration(self) -> float:
+        return float(self.t[-1])
+
+    def index(self, t: float) -> int:
+        return int(np.clip(round(t / REF_DT), 0, len(self.t) - 1))
+
+    def at(self, t: float):
+        i = self.index(t)
+        return self.q[i], self.qd[i], self.qdd[i]
+
+    def preview(self, t: float, horizon: int, step: float):
+        """Next `horizon` reference points spaced by `step` seconds:
+        returns (H, 6) q and qd. Same preview for every controller."""
+        idx = [self.index(t + (k + 1) * step) for k in range(horizon)]
+        return self.q[idx], self.qd[idx]
+
+
+def _ramp(t: np.ndarray, t_ramp: float) -> np.ndarray:
+    """Quintic 0 -> 1 speed ramp with zero slope at both ends."""
+    s = np.clip(t / t_ramp, 0.0, 1.0)
+    return 10 * s**3 - 15 * s**4 + 6 * s**5
+
+
+def _phase(t: np.ndarray, period: float, t_ramp: float) -> np.ndarray:
+    rate = 2 * np.pi / period * _ramp(t, t_ramp)
+    return np.concatenate([[0.0], np.cumsum(0.5 * (rate[1:] + rate[:-1]) * np.diff(t))])
+
+
+def solve_ik(model, data, site_id, p_targets, R_target, q0, iters=50, tol=1e-10):
+    """Sequential DLS IK, warm-started from the previous sample."""
+    n = len(p_targets)
+    Q = np.zeros((n, model.nq))
+    q = q0.copy()
+    jacp = np.zeros((3, model.nv))
+    jacr = np.zeros((3, model.nv))
+    lam = 1e-4
+    for k in range(n):
+        for _ in range(iters):
+            data.qpos[:] = q
+            mujoco.mj_kinematics(model, data)
+            mujoco.mj_comPos(model, data)
+            ep = p_targets[k] - data.site_xpos[site_id]
+            R = data.site_xmat[site_id].reshape(3, 3)
+            # orientation error (axis-angle of R_target R^T)
+            Re = R_target @ R.T
+            er = 0.5 * np.array([Re[2, 1] - Re[1, 2], Re[0, 2] - Re[2, 0], Re[1, 0] - Re[0, 1]])
+            err = np.concatenate([ep, er])
+            if err @ err < tol**2:
+                break
+            mujoco.mj_jacSite(model, data, jacp, jacr, site_id)
+            J = np.vstack([jacp, jacr])
+            dq = J.T @ np.linalg.solve(J @ J.T + lam * np.eye(6), err)
+            q = q + dq
+        else:
+            raise RuntimeError(f"IK did not converge at sample {k}: |err|={np.linalg.norm(err):.2e}")
+        Q[k] = q
+    return Q
+
+
+def figure_eight(
+    speed: float = 1.0,
+    base_period: float = 1.6,
+    amp_x: float = 0.15,
+    amp_z: float = 0.08,
+    n_periods: float = 2.0,
+    t_ramp: float = 1.0,
+    q_start: np.ndarray = HOME_Q,
+) -> Reference:
+    """Figure-8 (1:2 Lissajous) in the world x-z plane around the TCP position
+    at q_start, with the tool orientation held fixed.
+
+    speed scales the path rate: period = base_period / speed. speed = 1.0 is
+    chosen so the peak joint speed stays below the 180 deg/s limit (checked).
+    """
+    period = base_period / speed
+    duration = t_ramp + n_periods * period
+    t = np.arange(0.0, duration + REF_DT / 2, REF_DT)
+    th = _phase(t, period, t_ramp)
+
+    model = build_model(NOMINAL)
+    data = mujoco.MjData(model)
+    sid = model.site("tcp").id
+    data.qpos[:] = q_start
+    mujoco.mj_forward(model, data)
+    c = data.site_xpos[sid].copy()
+    R0 = data.site_xmat[sid].reshape(3, 3).copy()
+
+    p = np.stack(
+        [c[0] + amp_x * np.sin(th), np.full_like(th, c[1]), c[2] + amp_z * np.sin(2 * th)],
+        axis=1,
+    )
+    Q = solve_ik(model, data, sid, p, R0, q_start)
+    qd = np.gradient(Q, REF_DT, axis=0)
+    qdd = np.gradient(qd, REF_DT, axis=0)
+    qd[0] = 0.0
+    qdd[0] = 0.0
+    ref = Reference(t=t, q=Q, qd=qd, qdd=qdd, p=p, name=f"figure8_x{speed:g}")
+    peak = np.abs(qd).max(axis=0)
+    if np.any(peak > VELOCITY_LIMITS):
+        raise ValueError(f"speed {speed}: joint speed limit exceeded {peak}")
+    return ref

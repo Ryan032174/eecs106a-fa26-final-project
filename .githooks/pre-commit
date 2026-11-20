@@ -1,0 +1,4 @@
+#!/bin/sh
+# Runs the repo safety check before every commit.
+# Enable once per clone:  git config core.hooksPath .githooks
+exec python scripts/check_commit.py

@@ -1,0 +1,192 @@
+"""Shared simulation environment.
+
+Every controller runs through this one class, so all of them see the same plant,
+the same references, the same command channel and the same limits.
+
+Command modes (one switch, chosen per experiment, the same for every controller
+being compared):
+
+* "torque":     the controller outputs joint torque tau_cmd (gravity-free, like
+                UR's direct_torque). The env adds gravity compensation computed
+                from the *nominal* model (UR adds gravity from its own model),
+                then clips to the joint torque limits.
+* "position":   the controller outputs joint position targets q_target. A fixed
+                500 Hz PD loop (+ nominal gravity compensation) turns them into
+                torque. This approximates position-level interfaces; the PD
+                gains are part of the interface, not of any controller.
+* "velocity":   the controller outputs joint velocity commands qd_cmd, like UR
+                speedj / RTDE velocity streaming on PolyScope 5.22 (no direct
+                torque). UR's internal servo is modelled as: a transport delay,
+                then a joint-acceleration demand a = clip(wv * (qd_cmd - qd)),
+                realised through the nominal inverse dynamics (incl. gravity).
+                So joints behave like first-order velocity loops; unmodeled
+                payload/friction act as disturbances the servo only partly
+                rejects. SERVO PARAMETERS ARE PLACEHOLDERS until identified
+                from step tests on the real arm.
+
+The physics runs at 1 kHz; the torque stream is updated at 500 Hz (UR's rate);
+each controller decides at its own rate (`controller.rate_hz`), and its last
+command is held in between. Results must be labelled with mode and rate.
+"""
+from __future__ import annotations
+
+import dataclasses
+
+import mujoco
+import numpy as np
+
+from .model import (
+    NOMINAL, PHYSICS_DT, TORQUE_LIMITS, PlantParams, build_model, nominal_model,
+)
+from .references import Reference
+
+STREAM_HZ = 500  # UR direct_torque / RTDE rate
+SUBSTEPS = int(round(1.0 / (STREAM_HZ * PHYSICS_DT)))
+
+# Fixed inner PD for "position" mode (per joint). Chosen once, not tuned
+# against the benchmark; report alongside results.
+INNER_KP = np.array([2000.0, 2000.0, 2000.0, 500.0, 500.0, 500.0])
+INNER_KD = np.array([100.0, 100.0, 100.0, 25.0, 25.0, 25.0])
+
+# Model of UR's internal velocity servo for "velocity" mode. PLACEHOLDERS:
+# identify from velocity step responses on the lab UR7e.
+SERVO_BANDWIDTH = 50.0      # wv [rad/s], first-order velocity-loop bandwidth
+SERVO_DELAY_STEPS = 2       # transport delay in 2 ms stream steps (4 ms)
+SERVO_ACC_LIMIT = 40.0      # [rad/s^2] per joint
+VELOCITY_CMD_LIMIT = np.pi  # UR5e/UR7e joint speed limit, 180 deg/s
+
+
+@dataclasses.dataclass
+class Obs:
+    t: float
+    q: np.ndarray
+    qd: np.ndarray
+
+
+@dataclasses.dataclass
+class Rollout:
+    t: np.ndarray
+    q: np.ndarray
+    qd: np.ndarray
+    tau: np.ndarray          # applied torque excl. gravity comp (velocity mode: servo torque)
+    tcp: np.ndarray          # TCP position
+    q_ref: np.ndarray
+    tcp_ref: np.ndarray
+    compute_s: np.ndarray    # controller wall time per decision
+    saturated: np.ndarray    # bool per stream step: any joint at torque limit
+    controller: str = ""
+    mode: str = ""
+    rate_hz: float = 0.0
+    reference: str = ""
+
+
+class UREnv:
+    def __init__(self, plant: PlantParams | None = None, mode: str = "torque",
+                 sensor_noise_std: float = 0.0, seed: int = 0):
+        assert mode in ("torque", "position", "velocity")
+        self.mode = mode
+        self.plant_params = plant or PlantParams()
+        self.model = build_model(self.plant_params)
+        self.data = mujoco.MjData(self.model)
+        # Nominal model for the robot's own gravity compensation.
+        self._nom = nominal_model(gravity=True)
+        self._nom_d = mujoco.MjData(self._nom)
+        self._tcp = self.model.site("tcp").id
+        self.noise = sensor_noise_std
+        self.rng = np.random.default_rng(seed)
+        self._cmd_queue: list[np.ndarray] = []
+
+    # -- what the real UR does under direct_torque: add gravity from its model
+    def _gravity_comp(self, q: np.ndarray) -> np.ndarray:
+        self._nom_d.qpos[:] = q
+        self._nom_d.qvel[:] = 0.0
+        mujoco.mj_forward(self._nom, self._nom_d)
+        return self._nom_d.qfrc_bias.copy()  # = g(q) at zero velocity
+
+    def reset(self, q0: np.ndarray, qd0: np.ndarray | None = None) -> Obs:
+        mujoco.mj_resetData(self.model, self.data)
+        self.data.qpos[:] = q0
+        self.data.qvel[:] = 0.0 if qd0 is None else qd0
+        mujoco.mj_forward(self.model, self.data)
+        self._cmd_queue = []
+        return self._obs()
+
+    def _velocity_servo(self, qd_cmd: np.ndarray, q: np.ndarray, qd: np.ndarray) -> np.ndarray:
+        """Total joint torque produced by the modelled UR velocity servo."""
+        qd_cmd = np.clip(qd_cmd, -VELOCITY_CMD_LIMIT, VELOCITY_CMD_LIMIT)
+        self._cmd_queue.append(qd_cmd)
+        delayed = self._cmd_queue.pop(0) if len(self._cmd_queue) > SERVO_DELAY_STEPS else np.zeros(6)
+        a = np.clip(SERVO_BANDWIDTH * (delayed - qd), -SERVO_ACC_LIMIT, SERVO_ACC_LIMIT)
+        self._nom_d.qpos[:] = q
+        self._nom_d.qvel[:] = qd
+        self._nom_d.qacc[:] = a
+        mujoco.mj_inverse(self._nom, self._nom_d)
+        return self._nom_d.qfrc_inverse.copy()  # includes gravity
+
+    def _obs(self) -> Obs:
+        q = self.data.qpos.copy()
+        qd = self.data.qvel.copy()
+        if self.noise > 0:
+            q += self.rng.normal(0, self.noise, 6)
+            qd += self.rng.normal(0, 10 * self.noise, 6)
+        return Obs(self.data.time, q, qd)
+
+    def _stream_step(self, command: np.ndarray) -> tuple[np.ndarray, bool]:
+        """Apply one 2 ms torque-stream update. Returns (controller torque, saturated)."""
+        q = self.data.qpos.copy()
+        qd = self.data.qvel.copy()
+        if self.mode == "velocity":
+            tau = self._velocity_servo(command, q, qd)
+            tau_ctrl = tau - self._gravity_comp(q)  # log servo torque excl. gravity
+        else:
+            if self.mode == "torque":
+                tau_ctrl = command
+            else:  # position targets through the fixed PD
+                tau_ctrl = INNER_KP * (command - q) - INNER_KD * qd
+            tau = tau_ctrl + self._gravity_comp(q)
+        tau_clipped = np.clip(tau, -TORQUE_LIMITS, TORQUE_LIMITS)
+        sat = bool(np.any(np.abs(tau) >= TORQUE_LIMITS))
+        self.data.ctrl[:] = tau_clipped
+        for _ in range(SUBSTEPS):
+            mujoco.mj_step(self.model, self.data)
+        return tau_ctrl, sat
+
+    def run(self, controller, ref: Reference, perturb=None) -> Rollout:
+        """Run one episode of `ref`. `perturb(env, t)` may apply disturbances."""
+        import time as _time
+
+        obs = self.reset(ref.q[0])
+        controller.reset(ref)
+        n = int(round(ref.duration * STREAM_HZ))
+        every = max(1, int(round(STREAM_HZ / controller.rate_hz)))
+        log = {k: [] for k in ("t", "q", "qd", "tau", "tcp", "q_ref", "tcp_ref", "sat")}
+        compute = []
+        command = None
+        for k in range(n):
+            t = k / STREAM_HZ
+            if k % every == 0:
+                t0 = _time.perf_counter()
+                command = np.asarray(controller.act(obs, ref), dtype=float)
+                compute.append(_time.perf_counter() - t0)
+            if perturb is not None:
+                perturb(self, t)
+            tau_ctrl, sat = self._stream_step(command)
+            obs = self._obs()
+            i = ref.index(self.data.time)
+            log["t"].append(self.data.time)
+            log["q"].append(self.data.qpos.copy())
+            log["qd"].append(self.data.qvel.copy())
+            log["tau"].append(tau_ctrl)
+            log["tcp"].append(self.data.site_xpos[self._tcp].copy())
+            log["q_ref"].append(ref.q[i])
+            log["tcp_ref"].append(ref.p[i])
+            log["sat"].append(sat)
+            if not np.all(np.isfinite(self.data.qpos)):
+                break
+        a = {k: np.array(v) for k, v in log.items()}
+        return Rollout(
+            t=a["t"], q=a["q"], qd=a["qd"], tau=a["tau"], tcp=a["tcp"],
+            q_ref=a["q_ref"], tcp_ref=a["tcp_ref"], compute_s=np.array(compute),
+            saturated=a["sat"], controller=getattr(controller, "name", type(controller).__name__),
+            mode=self.mode, rate_hz=controller.rate_hz, reference=ref.name,
+        )

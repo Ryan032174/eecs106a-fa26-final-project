@@ -1,0 +1,9 @@
+models/ur5e/_generated.xml
+third_party/
+__pycache__/
+.pytest_cache/
+*.pyc
+.venv/
+results/ppo_*
+*.zip
+*.pdf

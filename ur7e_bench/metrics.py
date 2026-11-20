@@ -1,0 +1,61 @@
+"""Metrics. Norms are stated explicitly.
+
+N = number of 500 Hz stream samples in the evaluated window.
+
+* ee_rmse_mm    = sqrt( (1/N) sum_k ||p_k - p_ref,k||_2^2 )            [mm]
+* ee_peak_mm    = max_k ||p_k - p_ref,k||_2  (L-inf over time of the
+                  L2 spatial error)                                     [mm]
+* joint_peak_rad = max_k ||q_k - q_ref,k||_inf                          [rad]
+* effort_rms_nm = sqrt( (1/N) sum_k ||tau_k||_2^2 )  (controller torque,
+                  excluding the robot's gravity compensation)           [Nm]
+* smooth_rms_nm = sqrt( (1/N) sum_k ||tau_k - tau_(k-1)||_2^2 )         [Nm]
+Transient = first `t_transient` seconds; steady = the rest.
+"""
+from __future__ import annotations
+
+import numpy as np
+
+
+def _window(r, lo, hi):
+    m = (r.t >= lo) & (r.t < hi)
+    return m
+
+
+def tracking_metrics(r, t_transient: float = 1.0) -> dict:
+    out = {}
+    for label, (lo, hi) in {
+        "all": (0.0, np.inf),
+        "transient": (0.0, t_transient),
+        "steady": (t_transient, np.inf),
+    }.items():
+        m = _window(r, lo, hi)
+        e_ee = np.linalg.norm(r.tcp[m] - r.tcp_ref[m], axis=1)  # L2 per sample
+        e_q = np.abs(r.q[m] - r.q_ref[m]).max(axis=1)            # L-inf per sample
+        suffix = "" if label == "all" else f"_{label}"
+        out[f"ee_rmse_mm{suffix}"] = 1e3 * float(np.sqrt(np.mean(e_ee**2)))
+        out[f"ee_peak_mm{suffix}"] = 1e3 * float(e_ee.max())
+        out[f"joint_peak_rad{suffix}"] = float(e_q.max())
+    tau = r.tau
+    out["effort_rms_nm"] = float(np.sqrt(np.mean(np.sum(tau**2, axis=1))))
+    dtau = np.diff(tau, axis=0)
+    out["smooth_rms_nm"] = float(np.sqrt(np.mean(np.sum(dtau**2, axis=1))))
+    out["saturation_frac"] = float(np.mean(r.saturated))
+    out["compute_ms_median"] = 1e3 * float(np.median(r.compute_s))
+    out["compute_ms_p99"] = 1e3 * float(np.percentile(r.compute_s, 99))
+    return out
+
+
+def episode_cost(r, w_tau: float = 1e-9, w_dtau: float = 1e-6) -> float:
+    """Undiscounted mean of the shared per-step cost
+    c_k = ||p_k - p_ref,k||_2^2 + w_tau ||tau_k||_2^2 + w_dtau ||tau_k - tau_(k-1)||_2^2
+    (positions in metres, torques in Nm). Weights keep tracking dominant: most of
+    ||tau||_2 is required feedforward, so a large w_tau would penalize the
+    feedforward itself. The same c_k is the RL reward's negative.
+    NOTE: orientation/limit terms still to be agreed by the team (design issue 3)."""
+    e2 = np.sum((r.tcp - r.tcp_ref) ** 2, axis=1)
+    t2 = np.sum(r.tau**2, axis=1)
+    dt2 = np.concatenate([[0.0], np.sum(np.diff(r.tau, axis=0) ** 2, axis=1)])
+    c = e2 + w_tau * t2 + w_dtau * dt2
+    if not np.all(np.isfinite(c)) or len(c) < len(r.t):
+        return np.inf
+    return float(np.mean(c))
