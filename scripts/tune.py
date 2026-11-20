@@ -1,121 +1,151 @@
-"""Gymnasium wrapper around the shared UREnv for RL training.
+"""Tune controllers with Optuna on the shared episode cost.
 
-Fairness rules this wrapper enforces (same as the classical baselines):
-* Same plant, same command channel: velocity mode (UR speedj on PolyScope 5.22).
-* Same feedforward: the action is a correction around qd_ref,
-  qd_cmd = qd_ref + ACTION_SCALE * a, a in [-1, 1]^6, exactly the structure of
-  VelocityPIDFeedforward (qd_ref + feedback).
-* Same information: tracking error, joint state, and the shared reference
-  preview (PREVIEW_H points, one control period apart). Plant parameters are
-  never observed by the policy (`info["plant"]` is for logging/critics only).
-* Same objective: reward = -(shared per-step cost), see metrics.episode_cost.
-  Episodes have fixed length (no early termination) so a negative reward does
-  not reward dying early. Unsafe states end the episode with a large penalty.
+Same objective the RL reward uses (metrics.episode_cost). With --dr N, every
+trial is scored on N (plant, speed) conditions drawn from the SAME training
+distribution the RL policy trains on (ur7e_bench/randomization.py), seeded per
+tuning seed. Several independent tuning seeds give the classical side a
+"seed" spread like RL. The budget (trials, environment steps, wall time) is
+recorded so it can be reported next to RL training budgets.
 
-Training distribution (domain randomization): defined once in
-ur7e_bench/randomization.py and shared with the classical tuner. The +2 kg
-payload test is deliberately OUTSIDE that range.
+Usage:
+  python scripts/tune.py                              # torque mode, fixed plant (original baselines)
+  python scripts/tune.py --mode velocity --dr 6       # velocity mode, randomized plants (fair protocol)
+  python scripts/tune.py --mode velocity --dr 6 --only MPC --trials 40 --seeds 3
+
+Output: results/tuned_gains.json (torque, no DR) or
+        results/tuned_gains_<mode>[_dr].json
 """
 from __future__ import annotations
 
-import functools
+import argparse
+import json
+import pathlib
+import sys
+import time
 
-import gymnasium as gym
 import numpy as np
+import optuna
 
-from .env import STREAM_HZ, UREnv
-from .model import PlantParams
-from .randomization import TRAIN_SPEEDS, sample_plant, sample_speed
-from .references import figure_eight
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
+from ur7e_bench.controllers.classical import (  # noqa: E402
+    ComputedTorque, PIDFeedforward, VelocityPIDFeedforward,
+)
+from ur7e_bench.controllers.mpc import VelocityMPC  # noqa: E402
+from ur7e_bench.env import UREnv  # noqa: E402
+from ur7e_bench.metrics import episode_cost  # noqa: E402
+from ur7e_bench.model import PlantParams  # noqa: E402
+from ur7e_bench.randomization import training_conditions  # noqa: E402
+from ur7e_bench.references import figure_eight  # noqa: E402
 
-CONTROL_HZ = 50.0
-ACTION_SCALE = 0.5            # rad/s of velocity correction at |a| = 1
-PREVIEW_H = 10
-W_DACTION = 1e-6              # penalty on action changes (like the w_dtau term)
-UNSAFE_JOINT_ERR = 0.5        # rad; beyond this the episode ends
-UNSAFE_PENALTY = 10.0
+FIXED_PLANT_SPEEDS = (0.5, 1.0)   # used without --dr (original torque baselines)
+# Joint-angle noise std [rad] (velocity noise is 10x). PLACEHOLDER until measured.
+SENSOR_NOISE = 1e-4
+
+SPACES = {
+    "torque": {
+        "CTC": lambda tr: ComputedTorque(
+            wn=tr.suggest_float("wn", 5, 150, log=True), zeta=tr.suggest_float("zeta", 0.4, 3.0)),
+        "PID+FF": lambda tr: PIDFeedforward(
+            wn=tr.suggest_float("wn", 5, 150, log=True),
+            zeta=tr.suggest_float("zeta", 0.4, 3.0),
+            ki_frac=tr.suggest_float("ki_frac", 0.0, 2.0)),
+    },
+    "velocity": {
+        "VelPID+FF": lambda tr: VelocityPIDFeedforward(
+            kp=tr.suggest_float("kp", 1.0, 100.0, log=True),
+            ki=tr.suggest_float("ki", 0.0, 2000.0)),
+        "MPC": lambda tr: VelocityMPC(
+            w_v=tr.suggest_float("w_v", 1e-5, 1e-1, log=True),
+            w_du=tr.suggest_float("w_du", 1e-6, 1e-1, log=True),
+            # > 1 would over-correct the disturbance estimate every step: a real limit
+            dist_gain=tr.suggest_float("dist_gain", 0.02, 1.0)),
+    },
+}
 
 
-@functools.lru_cache(maxsize=None)
-def _reference(speed: float):
-    return figure_eight(speed=speed)
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--mode", choices=sorted(SPACES), default="torque")
+    ap.add_argument("--dr", type=int, default=0, help="number of randomized training conditions (0 = fixed plant)")
+    ap.add_argument("--trials", type=int, default=30)
+    ap.add_argument("--seeds", type=int, default=3)
+    ap.add_argument("--only", nargs="+", help="tune only these controllers")
+    ap.add_argument("--out")
+    args = ap.parse_args()
+
+    spaces = SPACES[args.mode]
+    if args.only:
+        unknown = set(args.only) - set(spaces)
+        if unknown:
+            ap.error(f"unknown controller(s) {sorted(unknown)} for mode {args.mode}: {sorted(spaces)}")
+        spaces = {k: v for k, v in spaces.items() if k in args.only}
+    out = pathlib.Path(args.out or ("results/tuned_gains.json" if args.mode == "torque" and not args.dr
+                                    else f"results/tuned_gains_{args.mode}{'_dr' if args.dr else ''}.json"))
+    optuna.logging.set_verbosity(optuna.logging.WARNING)
+    refs = {}
+
+    def ref(speed):
+        if speed not in refs:
+            refs[speed] = figure_eight(speed=speed)
+        return refs[speed]
+
+    results = {"mode": args.mode, "dr_conditions": args.dr, "trials_per_seed": args.trials,
+               "sensor_noise_std": SENSOR_NOISE, "controllers": {}}
+    if not args.dr:
+        results["train_speeds"] = FIXED_PLANT_SPEEDS
+    for name, make in spaces.items():
+        runs = []
+        for seed in range(args.seeds):
+            if args.dr:
+                conds = training_conditions(args.dr, seed=1000 + seed)
+            else:
+                conds = [(PlantParams(), s) for s in FIXED_PLANT_SPEEDS]
+            envs = [UREnv(plant=p, mode=args.mode, sensor_noise_std=SENSOR_NOISE, seed=i)
+                    for i, (p, _) in enumerate(conds)]
+            t0, steps = time.time(), 0
+
+            def objective(trial):
+                nonlocal steps
+                costs = []
+                for env, (_, speed) in zip(envs, conds):
+                    r = env.run(make(trial), ref(speed))
+                    steps += len(r.t)
+                    costs.append(episode_cost(r))
+                return float(np.mean(costs))
+
+            study = optuna.create_study(sampler=optuna.samplers.TPESampler(seed=seed))
+            study.optimize(objective, n_trials=args.trials)
+            runs.append({
+                "seed": seed, "best_params": study.best_params, "best_cost": study.best_value,
+                "best_so_far": np.minimum.accumulate([t.value for t in study.trials]).tolist(),
+                "env_steps": steps, "wall_s": time.time() - t0,
+                "conditions": [{"speed": s, "payload_kg": p.extra_payload_kg,
+                                "gripper_kg": p.gripper_mass_kg} for p, s in conds],
+            })
+            for pname, dist in study.best_trial.distributions.items():
+                lo, hi = dist.low, dist.high
+                v = study.best_params[pname]
+                edge = (v - lo) / (hi - lo) if not getattr(dist, "log", False) else \
+                    (np.log(v) - np.log(lo)) / (np.log(hi) - np.log(lo))
+                if edge > 0.97 or edge < 0.03:
+                    print(f"  WARNING {name} seed {seed}: {pname}={v:.4g} is at the edge of "
+                          f"[{lo:g}, {hi:g}]; widen the range unless the bound is physical", flush=True)
+            print(f"{name} seed {seed}: cost {study.best_value:.3e} params {study.best_params} "
+                  f"({time.time() - t0:.0f} s)", flush=True)
+        results["controllers"][name] = runs
+
+    out.parent.mkdir(parents=True, exist_ok=True)
+    if args.only and out.exists():
+        # Re-tuning a subset: keep the other controllers' results in the file.
+        old = json.loads(out.read_text())
+        for k in ("mode", "dr_conditions", "trials_per_seed"):
+            if old.get(k) != results[k]:
+                raise SystemExit(f"{out} was made with {k}={old.get(k)}, not {results[k]}; use --out")
+        old["controllers"].update(results["controllers"])
+        results = old
+    out.write_text(json.dumps(results, indent=2))
+    print("saved", out, flush=True)
 
 
-def build_obs(q, qd, t, ref, prev_action) -> np.ndarray:
-    """Policy observation. Shared by training (URTrackingEnv) and evaluation
-    (controllers.learned.PolicyController) so both see exactly the same inputs."""
-    q_r, qd_r, _ = ref.at(t)
-    q_prev, _ = ref.preview(t, PREVIEW_H, 1.0 / CONTROL_HZ)
-    return np.concatenate([
-        q_r - q, qd_r - qd, q, qd, (q_prev - q).ravel(), prev_action,
-    ]).astype(np.float32)
-
-
-class URTrackingEnv(gym.Env):
-    metadata = {"render_modes": []}
-
-    def __init__(self, speeds=TRAIN_SPEEDS, randomize: bool = True,
-                 plant: PlantParams | None = None, sensor_noise_std: float = 1e-4,
-                 seed: int | None = None):
-        super().__init__()
-        self.speeds = tuple(speeds)
-        self.randomize = randomize
-        self.fixed_plant = plant
-        self.noise = sensor_noise_std
-        self.every = int(round(STREAM_HZ / CONTROL_HZ))
-        obs_dim = 6 * 5 + 6 * PREVIEW_H  # err, err_d, q, qd, prev action, preview
-        self.observation_space = gym.spaces.Box(-np.inf, np.inf, (obs_dim,), np.float32)
-        self.action_space = gym.spaces.Box(-1.0, 1.0, (6,), np.float32)
-        self._np_random_seed = seed
-
-    # -- plant sampling (domain randomization)
-    def _sample_plant(self) -> PlantParams:
-        if self.fixed_plant is not None or not self.randomize:
-            return self.fixed_plant or PlantParams()
-        return sample_plant(self.np_random)
-
-    def _obs(self):
-        o = self.sim._obs()  # one noisy measurement per decision
-        return build_obs(o.q, o.qd, self.sim.data.time, self.ref, self.prev_action)
-
-    def reset(self, *, seed=None, options=None):
-        super().reset(seed=seed if seed is not None else self._np_random_seed)
-        self._np_random_seed = None
-        options = options or {}
-        speed = options.get("speed", sample_speed(self.np_random) if self.speeds == TRAIN_SPEEDS
-                            else float(self.np_random.choice(self.speeds)))
-        self.ref = _reference(speed)
-        self.plant = options.get("plant", self._sample_plant())
-        self.sim = UREnv(plant=self.plant, mode="velocity", sensor_noise_std=self.noise,
-                         seed=int(self.np_random.integers(1 << 31)))
-        self.sim.reset(self.ref.q[0])
-        self.prev_action = np.zeros(6)
-        self.n_steps = int(self.ref.duration * CONTROL_HZ)
-        self.k = 0
-        info = {"speed": speed, "plant": self.plant}
-        return self._obs(), info
-
-    def step(self, action):
-        a = np.clip(np.asarray(action, dtype=float), -1.0, 1.0)
-        cost = 0.0
-        tcp_id = self.sim._tcp
-        for _ in range(self.every):
-            t = self.sim.data.time
-            _, qd_r, _ = self.ref.at(t)
-            self.sim._stream_step(qd_r + ACTION_SCALE * a)
-            i = self.ref.index(self.sim.data.time)
-            e = self.sim.data.site_xpos[tcp_id] - self.ref.p[i]
-            cost += float(e @ e)          # same tracking term as episode_cost
-        cost /= self.every
-        cost += W_DACTION * float(np.sum((a - self.prev_action) ** 2))
-        self.prev_action = a
-        self.k += 1
-
-        q_err = np.abs(self.ref.q[self.ref.index(self.sim.data.time)] - self.sim.data.qpos).max()
-        unsafe = (not np.all(np.isfinite(self.sim.data.qpos))) or q_err > UNSAFE_JOINT_ERR
-        reward = -cost * 1e3              # mm^2-scale so PPO sees O(1) rewards
-        if unsafe:
-            reward -= UNSAFE_PENALTY
-        terminated = bool(unsafe)
-        truncated = self.k >= self.n_steps
-        return self._obs(), reward, terminated, truncated, {"cost": cost}
+if __name__ == "__main__":
+    main()
