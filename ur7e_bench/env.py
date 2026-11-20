@@ -78,6 +78,8 @@ class Rollout:
     mode: str = ""
     rate_hz: float = 0.0
     reference: str = ""
+    tcp_R: np.ndarray | None = None      # (n, 3, 3) TCP orientation
+    tcp_R_ref: np.ndarray | None = None  # (3, 3) target orientation, if the reference has one
 
 
 class UREnv:
@@ -159,7 +161,7 @@ class UREnv:
         controller.reset(ref)
         n = int(round(ref.duration * STREAM_HZ))
         every = max(1, int(round(STREAM_HZ / controller.rate_hz)))
-        log = {k: [] for k in ("t", "q", "qd", "tau", "tcp", "q_ref", "tcp_ref", "sat")}
+        log = {k: [] for k in ("t", "q", "qd", "tau", "tcp", "q_ref", "tcp_ref", "sat", "tcp_R")}
         compute = []
         command = None
         for k in range(n):
@@ -180,6 +182,7 @@ class UREnv:
             log["tcp"].append(self.data.site_xpos[self._tcp].copy())
             log["q_ref"].append(ref.q[i])
             log["tcp_ref"].append(ref.p[i])
+            log["tcp_R"].append(self.data.site_xmat[self._tcp].reshape(3, 3).copy())
             log["sat"].append(sat)
             if not np.all(np.isfinite(self.data.qpos)):
                 break
@@ -189,4 +192,5 @@ class UREnv:
             q_ref=a["q_ref"], tcp_ref=a["tcp_ref"], compute_s=np.array(compute),
             saturated=a["sat"], controller=getattr(controller, "name", type(controller).__name__),
             mode=self.mode, rate_hz=controller.rate_hz, reference=ref.name,
+            tcp_R=a["tcp_R"], tcp_R_ref=getattr(ref, "R", None),
         )

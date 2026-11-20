@@ -29,6 +29,7 @@ class Reference:
     qdd: np.ndarray      # (N, 6)
     p: np.ndarray        # (N, 3) TCP position (task-space target)
     name: str = ""
+    R: np.ndarray | None = None  # (3, 3) target TCP orientation (held fixed along the path)
 
     @property
     def duration(self) -> float:
@@ -128,7 +129,7 @@ def figure_eight(
     qdd = np.gradient(qd, REF_DT, axis=0)
     qd[0] = qd[-1] = 0.0
     qdd[0] = qdd[-1] = 0.0
-    ref = Reference(t=t, q=Q, qd=qd, qdd=qdd, p=p, name=f"figure8_x{speed:g}")
+    ref = Reference(t=t, q=Q, qd=qd, qdd=qdd, p=p, name=f"figure8_x{speed:g}", R=R0)
     peak = np.abs(qd).max(axis=0)
     if np.any(peak > VELOCITY_LIMITS):
         raise ValueError(f"speed {speed}: joint speed limit exceeded {peak}")

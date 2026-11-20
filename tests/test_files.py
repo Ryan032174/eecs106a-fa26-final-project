@@ -1,0 +1,71 @@
+"""Smoke test: every module and script is the file it claims to be, and imports.
+
+Catches copy/paste mix-ups (e.g. rl_env.py's contents saved over
+scripts/tune.py) before they are committed. For each file it checks:
+  1. the first docstring line (each file's identity), and
+  2. that the file imports cleanly and defines the names others rely on.
+Scripts are imported, not run: every script keeps its work under
+`if __name__ == "__main__"`.
+
+When you add a file, add a row to FILES.
+"""
+import ast
+import importlib.util
+import pathlib
+
+import pytest
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+
+# path: (first docstring line must start with, names the file must define)
+FILES = {
+    "ur7e_bench/model.py": ("Build MuJoCo models of the UR5e/UR7e", ["build_model", "PlantParams"]),
+    "ur7e_bench/references.py": ("Reference trajectories shared by every controller", ["figure_eight"]),
+    "ur7e_bench/env.py": ("Shared simulation environment", ["UREnv"]),
+    "ur7e_bench/metrics.py": ("Metrics. Norms are stated explicitly", ["tracking_metrics", "episode_cost"]),
+    "ur7e_bench/randomization.py": ("Single source of truth for domain randomization", ["sample_plant"]),
+    "ur7e_bench/rl_env.py": ("Gymnasium wrapper around the shared UREnv", ["URTrackingEnv", "build_obs"]),
+    "ur7e_bench/controllers/base.py": ("Common controller interface", ["Controller", "NominalDynamics"]),
+    "ur7e_bench/controllers/classical.py": ("Classical baselines", ["ComputedTorque", "VelocityPIDFeedforward"]),
+    "ur7e_bench/controllers/mpc.py": ("Model predictive control on the velocity interface", ["VelocityMPC"]),
+    "ur7e_bench/controllers/nmpc.py": ("Task-space nonlinear MPC on the velocity interface", ["TaskSpaceNMPC"]),
+    "ur7e_bench/controllers/learned.py": ("Adapter that runs a trained RL policy", ["PolicyController"]),
+    "scripts/tune.py": ("Tune controllers with Optuna on the shared episode cost", ["SPACES", "main"]),
+    "scripts/evaluate.py": ("Evaluate tuned controllers on a speed sweep", ["main"]),
+    "scripts/evaluate_velocity.py": ("Evaluate velocity-interface controllers", ["main"]),
+    "scripts/kinematics_check.py": ("Check that the simulation model's kinematics", ["compare", "main"]),
+    "scripts/servo_id.py": ("Identify UR's joint velocity servo", ["fit_joint", "plan", "main"]),
+    "scripts/train_ppo.py": ("Train a PPO tracking policy", ["main"]),
+    "scripts/check_commit.py": ("Pre-commit safety check", ["main"]),
+}
+
+
+def _module_name(rel: str) -> str:
+    return rel[:-3].replace("/", ".")
+
+
+@pytest.mark.parametrize("rel", sorted(FILES))
+def test_file_is_what_it_claims_and_imports(rel):
+    path = ROOT / rel
+    assert path.exists(), f"{rel} is missing"
+    prefix, names = FILES[rel]
+    doc = ast.get_docstring(ast.parse(path.read_text(encoding="utf-8"))) or ""
+    first = doc.splitlines()[0] if doc else "<no docstring>"
+    assert first.startswith(prefix), (
+        f"{rel} starts with {first!r}, expected {prefix!r}: was another file's content saved here?")
+    if rel.startswith("ur7e_bench/"):
+        mod = importlib.import_module(_module_name(rel))
+    else:
+        spec = importlib.util.spec_from_file_location(f"script_{path.stem}", path)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+    missing = [n for n in names if not hasattr(mod, n)]
+    assert not missing, f"{rel} does not define {missing}"
+
+
+def test_every_python_file_is_listed():
+    found = {str(p.relative_to(ROOT)).replace("\\", "/")
+             for d in ("ur7e_bench", "ur7e_bench/controllers", "scripts")
+             for p in (ROOT / d).glob("*.py") if p.name != "__init__.py"}
+    unlisted = sorted(found - set(FILES))
+    assert not unlisted, f"add these files to FILES in tests/test_files.py: {unlisted}"

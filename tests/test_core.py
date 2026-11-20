@@ -281,3 +281,38 @@ def test_randomization_is_shared_seeded_and_excludes_ood_payload():
     assert all(s in TRAIN_SPEEDS for _, s in a)
     assert OOD_PAYLOAD_KG > PAYLOAD_RANGE_KG[1]          # OOD test stays out of training range
     assert rl_env.TRAIN_SPEEDS is TRAIN_SPEEDS           # RL trains on the same definition
+
+
+def test_task_space_nmpc_tracks_within_limits_and_on_time():
+    from ur7e_bench.controllers.nmpc import TaskSpaceNMPC
+    from ur7e_bench.env import VELOCITY_CMD_LIMIT
+
+    c = TaskSpaceNMPC()
+    env = UREnv(plant=NOMINAL, mode="velocity")
+    cmds = []
+    orig = c.act
+
+    def act(obs, ref):
+        u = orig(obs, ref)
+        cmds.append(u)
+        return u
+
+    c.act = act
+    r = env.run(c, figure_eight(speed=1.0))
+    m = tracking_metrics(r)
+    assert m["ee_rmse_mm"] < 2.0 and c.fail_count == 0
+    assert np.abs(np.array(cmds)).max() <= VELOCITY_CMD_LIMIT + 1e-6
+    assert m["compute_ms_p99"] < 20.0          # must fit in its 20 ms control period
+
+
+def test_nmpc_linearization_matches_finite_differences():
+    # The QP uses the TCP Jacobian; check it against finite differences of FK.
+    from ur7e_bench.controllers.nmpc import TaskSpaceNMPC
+    from ur7e_bench.model import HOME_Q
+
+    c = TaskSpaceNMPC()
+    q = HOME_Q + np.array([0.1, -0.2, 0.3, -0.1, 0.2, 0.4])
+    p0, _, Jp, _ = c._fk(q)
+    eps = 1e-6
+    Jfd = np.column_stack([(c._fk(q + eps * np.eye(6)[i])[0] - p0) / eps for i in range(6)])
+    assert np.abs(Jfd - Jp).max() < 1e-5

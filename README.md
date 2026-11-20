@@ -30,7 +30,7 @@ Python 3.10+.
 
 ```bash
 pip install -r requirements.txt
-pytest                       # 13 tests
+pytest                       # 40 tests
 python scripts/tune.py       # ~2 min on a laptop CPU -> results/tuned_gains.json
 python scripts/evaluate.py   # ~30 s -> results/metrics.csv + plots
 ```

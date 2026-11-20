@@ -9,6 +9,9 @@ N = number of 500 Hz stream samples in the evaluated window.
 * effort_rms_nm = sqrt( (1/N) sum_k ||tau_k||_2^2 )  (controller torque,
                   excluding the robot's gravity compensation)           [Nm]
 * smooth_rms_nm = sqrt( (1/N) sum_k ||tau_k - tau_(k-1)||_2^2 )         [Nm]
+* ori_rms_deg / ori_peak_deg = RMS / max over time of the TCP orientation
+                  error angle |angle(R_k R_ref^T)|                       [deg]
+                  (reported only; NOT in the shared tuning cost yet)
 Transient = first `t_transient` seconds; steady = the rest.
 """
 from __future__ import annotations
@@ -35,6 +38,12 @@ def tracking_metrics(r, t_transient: float = 1.0) -> dict:
         out[f"ee_rmse_mm{suffix}"] = 1e3 * float(np.sqrt(np.mean(e_ee**2)))
         out[f"ee_peak_mm{suffix}"] = 1e3 * float(e_ee.max())
         out[f"joint_peak_rad{suffix}"] = float(e_q.max())
+    if getattr(r, "tcp_R", None) is not None and getattr(r, "tcp_R_ref", None) is not None:
+        E = r.tcp_R @ r.tcp_R_ref.T
+        cos = np.clip((np.trace(E, axis1=1, axis2=2) - 1.0) / 2.0, -1.0, 1.0)
+        ang = np.degrees(np.arccos(cos))
+        out["ori_rms_deg"] = float(np.sqrt(np.mean(ang**2)))
+        out["ori_peak_deg"] = float(ang.max())
     tau = r.tau
     out["effort_rms_nm"] = float(np.sqrt(np.mean(np.sum(tau**2, axis=1))))
     dtau = np.diff(tau, axis=0)

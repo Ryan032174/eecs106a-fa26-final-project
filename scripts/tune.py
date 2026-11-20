@@ -31,6 +31,7 @@ from ur7e_bench.controllers.classical import (  # noqa: E402
     ComputedTorque, PIDFeedforward, VelocityPIDFeedforward,
 )
 from ur7e_bench.controllers.mpc import VelocityMPC  # noqa: E402
+from ur7e_bench.controllers.nmpc import TaskSpaceNMPC  # noqa: E402
 from ur7e_bench.env import UREnv  # noqa: E402
 from ur7e_bench.metrics import episode_cost  # noqa: E402
 from ur7e_bench.model import PlantParams  # noqa: E402
@@ -58,6 +59,11 @@ SPACES = {
             w_v=tr.suggest_float("w_v", 1e-5, 1e-1, log=True),
             w_du=tr.suggest_float("w_du", 1e-6, 1e-1, log=True),
             # > 1 would over-correct the disturbance estimate every step: a real limit
+            dist_gain=tr.suggest_float("dist_gain", 0.02, 1.0)),
+        "NMPC": lambda tr: TaskSpaceNMPC(
+            w_r=tr.suggest_float("w_r", 1e-5, 1.0, log=True),
+            w_v=tr.suggest_float("w_v", 1e-5, 1e-1, log=True),
+            w_du=tr.suggest_float("w_du", 1e-6, 1e-1, log=True),
             dist_gain=tr.suggest_float("dist_gain", 0.02, 1.0)),
     },
 }
