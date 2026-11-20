@@ -12,9 +12,9 @@ Fairness rules this wrapper enforces (same as the classical baselines):
   Episodes have fixed length (no early termination) so a negative reward does
   not reward dying early. Unsafe states end the episode with a large penalty.
 
-Training distribution (domain randomization): figure-8 at speeds in
-TRAIN_SPEEDS, gripper mass +-20 %, extra payload 0-1.5 kg, residual friction
-x0.5-1.5. The +2 kg payload test is deliberately OUTSIDE this range.
+Training distribution (domain randomization): defined once in
+ur7e_bench/randomization.py and shared with the classical tuner. The +2 kg
+payload test is deliberately OUTSIDE that range.
 """
 from __future__ import annotations
 
@@ -24,13 +24,13 @@ import gymnasium as gym
 import numpy as np
 
 from .env import STREAM_HZ, UREnv
-from .model import GRIPPER_MASS_KG, PlantParams
+from .model import PlantParams
+from .randomization import TRAIN_SPEEDS, sample_plant, sample_speed
 from .references import figure_eight
 
 CONTROL_HZ = 50.0
 ACTION_SCALE = 0.5            # rad/s of velocity correction at |a| = 1
 PREVIEW_H = 10
-TRAIN_SPEEDS = (0.25, 0.4, 0.55, 0.7, 0.85, 1.0)
 W_DACTION = 1e-6              # penalty on action changes (like the w_dtau term)
 UNSAFE_JOINT_ERR = 0.5        # rad; beyond this the episode ends
 UNSAFE_PENALTY = 10.0
@@ -72,14 +72,7 @@ class URTrackingEnv(gym.Env):
     def _sample_plant(self) -> PlantParams:
         if self.fixed_plant is not None or not self.randomize:
             return self.fixed_plant or PlantParams()
-        r = self.np_random
-        base = PlantParams()
-        return PlantParams(
-            gripper_mass_kg=GRIPPER_MASS_KG * r.uniform(0.8, 1.2),
-            extra_payload_kg=float(r.uniform(0.0, 1.5)),
-            viscous=base.viscous * r.uniform(0.5, 1.5, 6),
-            coulomb=base.coulomb * r.uniform(0.5, 1.5, 6),
-        )
+        return sample_plant(self.np_random)
 
     def _obs(self):
         o = self.sim._obs()  # one noisy measurement per decision
@@ -89,7 +82,8 @@ class URTrackingEnv(gym.Env):
         super().reset(seed=seed if seed is not None else self._np_random_seed)
         self._np_random_seed = None
         options = options or {}
-        speed = options.get("speed", float(self.np_random.choice(self.speeds)))
+        speed = options.get("speed", sample_speed(self.np_random) if self.speeds == TRAIN_SPEEDS
+                            else float(self.np_random.choice(self.speeds)))
         self.ref = _reference(speed)
         self.plant = options.get("plant", self._sample_plant())
         self.sim = UREnv(plant=self.plant, mode="velocity", sensor_noise_std=self.noise,

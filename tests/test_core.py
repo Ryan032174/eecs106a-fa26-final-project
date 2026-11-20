@@ -267,3 +267,17 @@ def test_servo_id_flags_unexcited_acceleration_limit():
     _, cmd = sid.plan(joint=1)                      # default steps <= 0.4 rad/s
     fit = sid.fit_joint(*_servo_response(sid, cmd, 1))
     assert fit["acc_limit"] is None and fit["acc_limit_lower_bound"] > 0
+
+
+def test_randomization_is_shared_seeded_and_excludes_ood_payload():
+    from ur7e_bench import rl_env
+    from ur7e_bench.randomization import (
+        OOD_PAYLOAD_KG, PAYLOAD_RANGE_KG, TRAIN_SPEEDS, training_conditions,
+    )
+
+    a, b = training_conditions(5, seed=3), training_conditions(5, seed=3)
+    assert [(p.extra_payload_kg, s) for p, s in a] == [(p.extra_payload_kg, s) for p, s in b]
+    assert all(PAYLOAD_RANGE_KG[0] <= p.extra_payload_kg <= PAYLOAD_RANGE_KG[1] for p, _ in a)
+    assert all(s in TRAIN_SPEEDS for _, s in a)
+    assert OOD_PAYLOAD_KG > PAYLOAD_RANGE_KG[1]          # OOD test stays out of training range
+    assert rl_env.TRAIN_SPEEDS is TRAIN_SPEEDS           # RL trains on the same definition
