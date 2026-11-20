@@ -16,11 +16,20 @@ and applies u_0 (receding horizon). The references over the horizon come from
 the shared Reference.preview, so MPC sees exactly the preview the RL policy sees
 (N = PREVIEW_H at CONTROL_HZ by default).
 
+Offset-free extension (offset_free=True, default): the model gets a constant
+per-joint input offset delta,  v_dot = wv * (u + delta - v).  Each step the
+controller compares the velocity it predicted one step earlier with the
+measured velocity and moves delta toward the value that explains the gap:
+
+    delta <- delta + dist_gain * (v_meas - v_pred) / b_v
+
+(b_v = effect of a unit input on v over one step). Unknown payload or friction
+looks like such an offset, so the steady tracking error goes to zero, the MPC
+analogue of integral action. dist_gain in (0, 1] trades speed for noise.
+
 The servo model must use the SAME parameters the team identifies on the real
 arm (env.SERVO_*); they are placeholders until then. Not modelled: the few-ms
-transport delay (much shorter than dt = 20 ms) and payload/friction mismatch
-(no integral action yet; an offset-free disturbance estimate is a planned
-extension).
+transport delay (much shorter than dt = 20 ms).
 """
 from __future__ import annotations
 
@@ -61,16 +70,18 @@ class VelocityMPC(Controller):
     def __init__(self, horizon: int = 10, rate_hz: float = 50.0, w_q: float = 1.0,
                  w_v: float = 1e-3, w_du: float = 1e-4, wv: float = SERVO_BANDWIDTH,
                  acc_limit: float = SERVO_ACC_LIMIT, vel_limit: float = VELOCITY_CMD_LIMIT,
-                 name: str = "MPC"):
+                 offset_free: bool = True, dist_gain: float = 0.2, name: str = "MPC"):
         self.N, self.rate_hz, self.name = horizon, rate_hz, name
         self.dt = 1.0 / rate_hz
         self.w_q, self.w_v, self.w_du = w_q, w_v, w_du
         self.wv, self.acc_limit, self.vel_limit = wv, acc_limit, vel_limit
+        self.offset_free, self.dist_gain = offset_free, dist_gain
         self._build()
 
     def _build(self):
         N = self.N
         A, B = _discretize(self.wv, self.dt)
+        self.A_d, self.B_d = A, B
         Phi, Gam = _condense(A, B, N)
         self.Phi_q, self.Gam_q = Phi[0::2], Gam[0::2]          # positions q_1..q_N
         self.Phi_v, self.Gam_v = Phi[1::2], Gam[1::2]          # velocities v_1..v_N
@@ -85,6 +96,7 @@ class VelocityMPC(Controller):
         self.Phi_v0 = np.zeros((N, 2))
         self.Phi_v0[0, 1] = 1.0
         self.Phi_v0[1:] = self.Phi_v[:-1]
+        self.Sv = Sv
         Cacc = np.eye(N) - Sv
         A1 = np.vstack([np.eye(N), Cacc])                      # [speed bounds; accel bounds]
         I6 = sp.identity(N_JOINTS, format="csc")
@@ -94,6 +106,8 @@ class VelocityMPC(Controller):
 
     def reset(self, ref):
         self.u_prev = np.zeros(N_JOINTS)
+        self.delta = np.zeros(N_JOINTS)      # estimated input offset per joint
+        self.x_prev = None                   # (q, v) at the previous decision
         self.solver = osqp.OSQP()
         n = self.N * N_JOINTS
         m = self._A1_rows * N_JOINTS
@@ -102,23 +116,36 @@ class VelocityMPC(Controller):
                           eps_abs=1e-6, eps_rel=1e-6, max_iter=4000)
         self.fail_count = 0
 
+    def _update_offset(self, q, v):
+        """One-step-ahead velocity prediction error -> input-offset estimate."""
+        if self.offset_free and self.x_prev is not None:
+            q0, v0 = self.x_prev
+            v_pred = self.A_d[1, 0] * q0 + self.A_d[1, 1] * v0 + self.B_d[1, 0] * (self.u_prev + self.delta)
+            self.delta += self.dist_gain * (v - v_pred) / self.B_d[1, 0]
+            self.delta = np.clip(self.delta, -self.vel_limit, self.vel_limit)
+        self.x_prev = (q.copy(), v.copy())
+
     def act(self, obs, ref):
         N = self.N
+        self._update_offset(obs.q, obs.qd)
         q_ref, qd_ref = ref.preview(obs.t, N, self.dt)          # (N, 6) each
+        ones = np.ones(N)
         qvec, lo, hi = [], [], []
         da = self.acc_limit / self.wv
         for j in range(N_JOINTS):
             x0 = np.array([obs.q[j], obs.qd[j]])
-            eq = self.Phi_q @ x0 - q_ref[:, j]
-            ev = self.Phi_v @ x0 - qd_ref[:, j]
+            dj = self.delta[j] * ones                          # offset acts like extra input
+            eq = self.Phi_q @ x0 + self.Gam_q @ dj - q_ref[:, j]
+            ev = self.Phi_v @ x0 + self.Gam_v @ dj - qd_ref[:, j]
             d = np.zeros(N)
             d[0] = self.u_prev[j]
             qj = 2 * (self.w_q * self.Gam_q.T @ eq + self.w_v * self.Gam_v.T @ ev
                       - self.w_du * self.D.T @ d)
             qvec.append(qj)
-            v_free = self.Phi_v0 @ x0                         # v_k contribution from x0
-            lo.append(np.concatenate([-self.vel_limit * np.ones(N), -da + v_free]))
-            hi.append(np.concatenate([self.vel_limit * np.ones(N), da + v_free]))
+            v_free = self.Phi_v0 @ x0 + self.Sv @ dj           # v_k not set by U
+            # servo accel wv*(u + delta - v) bounded -> bounds on u - v shifted by delta
+            lo.append(np.concatenate([-self.vel_limit * ones, -da + v_free - dj]))
+            hi.append(np.concatenate([self.vel_limit * ones, da + v_free - dj]))
         self.solver.update(q=np.concatenate(qvec), l=np.concatenate(lo), u=np.concatenate(hi))
         res = self.solver.solve(raise_error=False)  # failures use the fallback below
         if res.info.status_val not in (1, 2):                 # solved / solved inaccurate

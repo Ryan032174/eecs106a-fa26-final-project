@@ -5,8 +5,9 @@ offline to joint references q_ref, qd_ref, qdd_ref with damped-least-squares IK,
 so all controllers - classical or learned - receive identical joint references
 and an identical preview of the future.
 
-Every reference starts at rest (quintic speed ramp) so tracking error at t = 0
-reflects control, not an impossible initial condition.
+Every reference starts AND ends at rest (quintic speed ramps at both ends), so
+tracking error reflects control, not an impossible initial condition or a
+reference that freezes while the arm is still moving.
 """
 from __future__ import annotations
 
@@ -54,7 +55,8 @@ def _ramp(t: np.ndarray, t_ramp: float) -> np.ndarray:
 
 
 def _phase(t: np.ndarray, period: float, t_ramp: float) -> np.ndarray:
-    rate = 2 * np.pi / period * _ramp(t, t_ramp)
+    t_end = t[-1]
+    rate = 2 * np.pi / period * _ramp(t, t_ramp) * _ramp(t_end - t, t_ramp)
     return np.concatenate([[0.0], np.cumsum(0.5 * (rate[1:] + rate[:-1]) * np.diff(t))])
 
 
@@ -105,7 +107,7 @@ def figure_eight(
     chosen so the peak joint speed stays below the 180 deg/s limit (checked).
     """
     period = base_period / speed
-    duration = t_ramp + n_periods * period
+    duration = 2 * t_ramp + n_periods * period  # ramp up, n periods, ramp down
     t = np.arange(0.0, duration + REF_DT / 2, REF_DT)
     th = _phase(t, period, t_ramp)
 
@@ -124,8 +126,8 @@ def figure_eight(
     Q = solve_ik(model, data, sid, p, R0, q_start)
     qd = np.gradient(Q, REF_DT, axis=0)
     qdd = np.gradient(qd, REF_DT, axis=0)
-    qd[0] = 0.0
-    qdd[0] = 0.0
+    qd[0] = qd[-1] = 0.0
+    qdd[0] = qdd[-1] = 0.0
     ref = Reference(t=t, q=Q, qd=qd, qdd=qdd, p=p, name=f"figure8_x{speed:g}")
     peak = np.abs(qd).max(axis=0)
     if np.any(peak > VELOCITY_LIMITS):
