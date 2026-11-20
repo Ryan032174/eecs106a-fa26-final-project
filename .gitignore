@@ -7,3 +7,11 @@ __pycache__/
 results/ppo_*
 *.zip
 *.pdf
+
+# Editors / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+desktop.ini
+.ipynb_checkpoints/

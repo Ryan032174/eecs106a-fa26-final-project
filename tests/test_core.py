@@ -118,3 +118,29 @@ def test_policy_adapter_runs_in_shared_harness():
     r = env.run(PolicyController(ZeroPolicy(), name="zero-policy"), figure_eight(speed=0.5))
     m = tracking_metrics(r)
     assert np.isfinite(m["ee_rmse_mm"]) and r.rate_hz == 50.0
+
+
+def test_velocity_mpc_tracks_and_respects_speed_limit():
+    from ur7e_bench.controllers.mpc import VelocityMPC
+    from ur7e_bench.env import VELOCITY_CMD_LIMIT
+
+    class Recorder:
+        def __init__(self, inner):
+            self.inner, self.cmds = inner, []
+            self.name, self.rate_hz, self.output = inner.name, inner.rate_hz, inner.output
+
+        def reset(self, ref):
+            self.inner.reset(ref)
+
+        def act(self, obs, ref):
+            u = self.inner.act(obs, ref)
+            self.cmds.append(u)
+            return u
+
+    mpc = VelocityMPC()
+    rec = Recorder(mpc)
+    env = UREnv(plant=NOMINAL, mode="velocity")
+    r = env.run(rec, figure_eight(speed=1.0))
+    assert tracking_metrics(r)["ee_rmse_mm"] < 2.0
+    assert mpc.fail_count == 0
+    assert np.abs(np.array(rec.cmds)).max() <= VELOCITY_CMD_LIMIT + 1e-6

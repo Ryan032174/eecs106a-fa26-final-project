@@ -1,0 +1,12 @@
+# Normalize text files to LF in the repo; Git converts per OS on checkout.
+* text=auto
+
+# Must stay LF everywhere (shell script run by Git on every OS).
+.githooks/* text eol=lf
+*.sh text eol=lf
+
+# Binary files: never convert.
+*.png binary
+*.jpg binary
+*.stl binary
+*.npz binary

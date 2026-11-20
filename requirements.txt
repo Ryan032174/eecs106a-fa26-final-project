@@ -4,4 +4,5 @@ scipy
 matplotlib
 optuna
 gymnasium
+osqp
 pytest
