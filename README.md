@@ -8,133 +8,141 @@ controllers for trajectory tracking on a UR7e, following Kunapuli et al.,
 Every controller runs through the same environment, plant, references, command
 channel and metrics. That is what makes the comparison fair.
 
+## Start here (new team members)
+
+```bash
+git clone <repo url> && cd eecs106a-fa26-final-project
+python -m venv .venv
+.venv\Scripts\activate            # Windows PowerShell;  Linux/macOS: source .venv/bin/activate
+pip install -r requirements.txt
+git config core.hooksPath .githooks   # once per clone: runs the commit check before every commit
+pytest -q                            # 43 tests, about 1 min
+```
+
+PPO training also needs `pip install "stable-baselines3>=2.4"` (pulls in PyTorch, CPU is fine).
+Python 3.10+. Nothing here needs a GPU.
+
+**Current scope.** The lab arms run PolyScope 5.22, which has no direct torque control, so
+the comparison runs on the **velocity interface** (`UREnv(mode="velocity")`): every controller
+outputs joint-velocity commands to a model of UR's velocity servo. The torque mode is kept for
+reference but is not the main comparison.
+
 ## Layout
 
 ```
-models/ur5e/          UR5e meshes + Menagerie source XML (BSD-3, see LICENSE)
+models/ur5e/                  UR5e meshes + Menagerie source XML (BSD-3, see LICENSE)
 ur7e_bench/
-  model.py            builds the nominal and plant models (torque motors, gripper, friction)
-  references.py       figure-8 task path -> IK -> q, qd, qdd references (+ shared preview)
-  env.py              shared env: 1 kHz physics, 500 Hz torque stream, two command modes
-  controllers/base.py controller interface + gravity-free nominal inverse dynamics
-  controllers/classical.py   computed torque (CTC) and PID + inverse-dynamics feedforward
-  metrics.py          tracking metrics (norms stated) and the shared per-step cost
-scripts/tune.py       Optuna tuning on the shared cost, several tuning seeds
-scripts/evaluate.py   speed sweep + unmodeled-payload test -> results/
-tests/                sanity tests (run: pytest)
+  model.py                    nominal and plant models (gripper, payload, friction)
+  references.py               tasks: figure8 and wrist (hard) -> IK -> q, qd, qdd (+ shared preview)
+  env.py                      shared env, 1 kHz physics; modes torque / position / velocity
+  randomization.py            single source of domain randomization (tuning AND RL use it)
+  rl_env.py                   Gymnasium env for RL (velocity actions at 50 Hz, 10-step preview)
+  metrics.py                  tracking metrics (norms stated) and the shared episode cost
+  controllers/base.py         controller interface + gravity-free nominal dynamics
+  controllers/classical.py    CTC, PID+FF (torque); VelocityPIDFeedforward (velocity)
+  controllers/mpc.py          linear joint-space MPC on the servo model (OSQP, offset-free)
+  controllers/nmpc.py         task-space NMPC (real-time iteration)
+  controllers/learned.py      wraps a trained policy as a controller
+scripts/
+  tune.py                     Optuna tuning on the shared cost (same budget for everyone)
+  evaluate_velocity.py        held-out plants + unmodeled +2 kg payload -> results/
+  evaluate.py                 torque-mode evaluation (reference only)
+  train_ppo.py                PPO with Stable-Baselines3 (CPU)
+  servo_id.py                 plan and fit velocity step tests on the real arm
+  kinematics_check.py         compare the model's kinematics with tf2_echo poses from the real arm
+  check_commit.py             commit check (big files, forbidden types, secrets); run by the hook
+docs/                         lab-session checklists
+tests/                        test_core.py (behaviour), test_files.py (every file is the right file)
 ```
 
-## Setup
-
-Python 3.10+.
+## Reproduce the results
 
 ```bash
-pip install -r requirements.txt
-pytest                       # 40 tests
-python scripts/tune.py       # ~2 min on a laptop CPU -> results/tuned_gains.json
-python scripts/evaluate.py   # ~30 s -> results/metrics.csv + plots
+python scripts/tune.py --mode velocity --dr 6                         # figure-8, position cost
+python scripts/tune.py --mode velocity --dr 6 --task wrist --cost pose   # hard task, pose cost
+python scripts/evaluate_velocity.py
+python scripts/evaluate_velocity.py --task wrist --cost pose
 ```
 
-For GPU RL training later (MJX/Brax/JAX), use Linux. On Windows that means WSL2:
-in an admin PowerShell run `wsl --install`, restart, then install CUDA-enabled JAX
-inside Ubuntu (`pip install -U "jax[cuda12]"`). JAX does not support NVIDIA GPUs
-on native Windows.
+Each `tune.py` run takes 10-20 min on a laptop CPU (3 controllers x 3 seeds x 30 trials x 6
+randomized plants). Add `--only MPC NMPC` to re-tune a subset; results merge into the same file.
+Output names: `results/tuned_gains_velocity_dr[_wrist][_pose].json`, and matching
+`metrics_velocity*.csv` and `rmse_vs_speed_velocity*.png`.
 
-## How the simulated robot matches the real one
+## The fairness rules (enforced in code)
 
-* **UR5e = UR7e.** UR publishes one dynamics table for "UR5e/UR7e" and one joint
-  torque column for UR5/UR5e/UR7e: 150, 150, 150, 28, 28, 28 Nm. These limits are
-  enforced in the env.
-* **Torque motors replace Menagerie's position servos.**
-* **Gravity is added by the "robot", not the controller.** UR's `direct_torque`
-  adds gravity compensation from UR's own model, so controllers output
-  gravity-free torque. The env adds gravity from the *nominal* model. An
-  unmodeled payload therefore shows up as a real tracking disturbance.
-* **Nominal vs plant.** Model-based controllers only see the nominal model. The
-  plant adds residual friction, and optionally an unmodeled payload or
-  randomized parameters.
+| Rule | How |
+|---|---|
+| Same interface | every controller outputs joint velocities through the same servo model |
+| Same information | same joint reference, same 10-step preview, same sensor noise; nominal model only, never the plant |
+| Same objective | `metrics.episode_cost`, with `--cost position` or `--cost pose` for everyone |
+| Same tuning budget and data | Optuna TPE, 30 trials x 3 seeds, the same 6 randomized plants per seed (`randomization.py`) |
+| Held-out testing | 4 plants from an unused seed, plus +2 kg payload outside the training range |
 
-### Command modes (`UREnv(mode=...)`)
+Label every result with its interface, decision rate, task and cost.
 
-| mode | controller outputs | notes |
+## Tasks
+
+| `--task` | What | Why |
 |---|---|---|
-| `torque` | joint torque, gravity-free | like UR `direct_torque` at 500 Hz |
-| `position` | joint position targets | fixed 500 Hz PD (+ gravity) turns them into torque. The PD gains are part of the interface, so report them |
+| `figure8` | figure-8 in the x-z plane, tool orientation fixed | joint reference always within limits |
+| `wrist` | 10 cm sweep with the wrist near singular | at speed 1.0 the joint reference needs 1.7x the speed limit, so controllers must trade position, orientation and limits |
 
-Use **one mode for every controller in a comparison**, and label every result
-with its mode and decision rate.
+## Adding a controller (MPPI, RL policy, ...)
 
-## Adding a controller (NMPC, MPPI, RL policy)
-
-Subclass `controllers.base.Controller`:
-
-```python
-class MyController(Controller):
-    name = "MPPI"
-    rate_hz = 50.0          # decision rate; env holds the command between decisions
-    output = "torque"       # must match env mode
-
-    def reset(self, ref): ...
-    def act(self, obs, ref):           # obs.t, obs.q, obs.qd
-        q_r, qd_r, qdd_r = ref.at(obs.t)
-        q_prev, qd_prev = ref.preview(obs.t, horizon=10, step=1/self.rate_hz)  # same preview for all
-        return tau  # (6,)
-```
-
-Information rules: use only `obs`, the shared `Reference` (with the agreed preview
-horizon), and the nominal model. Never read the plant parameters.
+Subclass `controllers.base.Controller`, set `output = "velocity"`, and return joint-velocity
+commands (rad/s) from `act(obs, ref)`. Use only `obs` (t, q, qd), the shared `Reference`
+(`ref.at(t)`, `ref.preview(t, horizon=10, step=1/rate_hz)`, `ref.p`, `ref.R`) and the nominal
+model. Then add the controller and its search space to `SPACES["velocity"]` in `scripts/tune.py`
+and to `MAKERS` in `scripts/evaluate_velocity.py`, and add the new file to `tests/test_files.py`.
 
 ## Metrics (norms explicit)
 
-* `ee_rmse_mm`: sqrt(mean_k ‖p_k − p_ref,k‖₂²)
-* `ee_peak_mm`: max_k ‖p_k − p_ref,k‖₂, the L∞-over-time norm of the L2 spatial error
-* `joint_peak_rad`: max_k ‖q_k − q_ref,k‖_∞
-* effort, smoothness, saturation fraction, and compute time (median and p99)
-* every metric is also reported for the transient (first 1 s) and steady-state windows
+* `ee_rmse_mm`: sqrt(mean_k ||p_k - p_ref,k||_2^2); `ee_peak_mm`: max_k ||p_k - p_ref,k||_2 (L-infinity over time)
+* `ori_rms_deg`, `ori_peak_deg`: RMS / max over time of the orientation error angle of R_k R_ref^T
+* `joint_peak_rad`: max_k ||q_k - q_ref,k||_inf; effort, smoothness, saturation, compute time (median, p99)
 
-The shared tuning/RL cost is `metrics.episode_cost`: per step,
-‖p − p_ref‖₂² + w_τ‖τ‖₂² + w_Δτ‖Δτ‖₂², averaged without discounting.
-The orientation and limit-penalty terms are still to be agreed by the team.
+Shared cost per step: ||p - p_ref||_2^2 + (L theta)^2 + small effort and smoothness terms,
+with L = 0 m (`--cost position`) or 0.1 m (`--cost pose`, 1 deg counts like 1.75 mm).
+**Which cost is the official one is still a team decision.** The RL reward in `rl_env.py`
+is still position-only.
 
-## First results (preliminary)
+## Current results (simulation, velocity interface, Nov 20)
 
-`results/rmse_vs_speed.png`, `results/error_timeseries.png`, `results/metrics.csv`
+Medians over 3 tuning seeds, held-out plants, speed 1.0x:
 
-Setup: torque mode at 500 Hz, figure-8 at 0.25–1.0× speed (references start and
-end at rest), placeholder residual
-friction, joint-angle noise of 1e-4 rad. Gains were tuned with Optuna
-(30 trials × 3 seeds) on 0.5× and 1.0× **without domain randomization**.
+| Task / cost | PID+FF | MPC | NMPC |
+|---|---|---|---|
+| figure8 / position: position RMSE | 1.13 mm | 0.50 mm | 0.56 mm |
+| wrist / pose: position RMSE, orientation RMS | 18.3 mm, 6.5 deg | 15.7 mm, 5.8 deg | 1.35 mm, 1.3 deg |
 
-* **In-distribution:** PID + feedforward reaches 0.26–0.71 mm RMSE, and CTC
-  0.56–1.06 mm. CTC has no integral action, so the residual friction leaves it a
-  small persistent error.
-* **Unmodeled +2 kg payload:** CTC degrades gracefully to about 3.6–3.9 mm.
-  The tuned PID's large integral gain makes the wrist **unstable** (39–62 mm).
-  The gains were overfit to the training plant. This is exactly why the protocol
-  tunes on the same randomized plants RL trains on. That is the next step.
-* **Feedforward ablation:** with tuned PID gains, removing feedforward costs
-  little at low speed but adds error spikes at 1.0×, about 3 mm peaks versus
-  about 1.7 mm. With untuned gains the gap was about 4–5× in RMSE.
+* With an unmodeled +2 kg payload, tuned PID goes unstable on 2 of 3 seeds, on both tasks.
+* Tuned on position only, NMPC games the wrist task (0.5 mm but 8.6 deg tilt); that is why
+  the pose cost exists.
+* On the wrist task the joint-space controllers follow an infeasible joint reference; a
+  time-scaled reference may be the fairer baseline (open question for the TA).
+* The torque-mode results (`results/tuned_gains.json`, `metrics.csv`, `rmse_vs_speed.png`)
+  predate a fix to parallel model building and should be re-run before anyone uses them.
 
 ## Placeholders to replace with measurements
 
 | item | where | current value |
 |---|---|---|
+| velocity servo: bandwidth, delay, accel limit | `env.py` | 50 rad/s, 2 steps (4 ms), 40 rad/s^2 |
 | gripper mass and CoM (Robotiq, exact model unknown) | `model.py` | 1.0 kg, 7 cm |
 | TCP offset | `model.py` | 15 cm |
-| residual friction after UR's compensation | `model.PlantParams` | 0.5/0.1 Nm·s/rad viscous, 1.0/0.2 Nm Coulomb |
-| armature (rotor inertia) | `model.py` | 0.1 kg·m² (Menagerie value) |
-| sensor noise | `scripts/tune.py`, `scripts/evaluate.py` | 1e-4 rad |
-| inner PD gains (position mode) | `env.py` | Kp 2000/500, Kd 100/25 |
+| residual friction | `model.PlantParams` | 0.5/0.1 Nm s/rad viscous, 1.0/0.2 Nm Coulomb |
+| sensor noise | tuning and evaluation scripts | 1e-4 rad |
 
-## Next steps
+`servo_id.py` and `kinematics_check.py` replace the first rows once lab data exists.
 
-1. Tune with domain randomization (payload, friction, armature), with the
-   out-of-distribution payload test kept outside the training range.
-2. Add MPPI or iLQG (MuJoCo MPC) through the same interface.
-3. PPO environment wrapper around `UREnv` (MJX/Brax for GPU training).
-4. Add the orientation term to the cost, and agree on the controller interface
-   with the TA.
+## Rules for committing
+
+* Never commit `.venv/`, PDFs (including course handouts), zips, model checkpoints, or anything
+  with passwords or tokens. The hook (`check_commit.py`) blocks most of these; run
+  `git add -A --dry-run` before committing anyway.
+* Run `pytest -q` before pushing.
+* Only add a reference below after opening it and checking it says what we cite it for.
 
 ## References
 
