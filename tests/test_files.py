@@ -29,7 +29,7 @@ FILES = {
     "ur7e_bench/controllers/classical.py": ("Classical baselines", ["ComputedTorque", "VelocityPIDFeedforward"]),
     "ur7e_bench/controllers/mpc.py": ("Model predictive control on the velocity interface", ["VelocityMPC"]),
     "ur7e_bench/controllers/nmpc.py": ("Task-space nonlinear MPC on the velocity interface", ["TaskSpaceNMPC"]),
-    "ur7e_bench/controllers/learned.py": ("Adapter that runs a trained RL policy", ["PolicyController"]),
+    "ur7e_bench/controllers/learned.py": ("Adapter that runs a trained RL policy", ["PolicyController", "load_ppo"]),
     "scripts/tune.py": ("Tune controllers with Optuna on the shared episode cost", ["SPACES", "main"]),
     "scripts/evaluate.py": ("Evaluate tuned controllers on a speed sweep", ["main"]),
     "scripts/evaluate_velocity.py": ("Evaluate velocity-interface controllers", ["main"]),

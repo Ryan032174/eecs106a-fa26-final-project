@@ -9,8 +9,10 @@ Fairness rules this wrapper enforces (same as the classical baselines):
   preview (PREVIEW_H points, one control period apart). Plant parameters are
   never observed by the policy (`info["plant"]` is for logging/critics only).
 * Same objective: reward = -(shared per-step cost), see metrics.episode_cost.
-  Episodes have fixed length (no early termination) so a negative reward does
-  not reward dying early. Unsafe states end the episode with a large penalty.
+  Episodes have fixed length unless the state becomes unsafe. Because every
+  reward is negative, ending early must never pay: an unsafe step is charged the
+  worst per-step reward for EVERY step left in the episode (and per-step rewards
+  are clipped at that worst value), so dying is always worse than continuing.
 
 Training distribution (domain randomization): defined once in
 ur7e_bench/randomization.py and shared with the classical tuner. The +2 kg
@@ -33,7 +35,10 @@ ACTION_SCALE = 0.5            # rad/s of velocity correction at |a| = 1
 PREVIEW_H = 10
 W_DACTION = 1e-6              # penalty on action changes (like the w_dtau term)
 UNSAFE_JOINT_ERR = 0.5        # rad; beyond this the episode ends
-UNSAFE_PENALTY = 10.0
+MAX_STEP_COST = 50.0          # per-step reward floor (-50 ~ 0.22 m RMS error); also the
+                              # per-remaining-step charge for an unsafe ending.
+                              # (Was a flat 10: the first PPO run, Nov 20, learned to end
+                              # episodes early because 10 < the cost of continuing.)
 
 
 @functools.lru_cache(maxsize=None)
@@ -113,9 +118,9 @@ class URTrackingEnv(gym.Env):
 
         q_err = np.abs(self.ref.q[self.ref.index(self.sim.data.time)] - self.sim.data.qpos).max()
         unsafe = (not np.all(np.isfinite(self.sim.data.qpos))) or q_err > UNSAFE_JOINT_ERR
-        reward = -cost * 1e3              # mm^2-scale so PPO sees O(1) rewards
+        reward = max(-cost * 1e3, -MAX_STEP_COST)   # mm^2-scale so PPO sees O(1) rewards
         if unsafe:
-            reward -= UNSAFE_PENALTY
+            reward -= MAX_STEP_COST * (self.n_steps - self.k + 1)
         terminated = bool(unsafe)
         truncated = self.k >= self.n_steps
         return self._obs(), reward, terminated, truncated, {"cost": cost}

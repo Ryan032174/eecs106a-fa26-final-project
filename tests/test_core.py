@@ -375,3 +375,45 @@ def test_pose_cost_counts_orientation():
     R.tcp_R_ref = ref.R
     assert episode_cost(R) == 0.0
     assert np.isclose(episode_cost(R, ori_lever_m=0.1), (0.1 * a) ** 2)
+
+
+def test_rl_unsafe_ending_never_pays():
+    """An unsafe ending must cost more than finishing the episode at the worst
+    per-step reward, or PPO learns to end episodes early (seen in the first run)."""
+    from ur7e_bench import rl_env
+    env = rl_env.URTrackingEnv(seed=0)
+    env.reset(seed=0)
+    done, steps = False, 0
+    while not done:
+        _, r, term, trunc, _ = env.step(np.ones(6))      # full-scale action: drifts until unsafe
+        steps += 1
+        done = term or trunc
+    assert term, "expected the constant full action to become unsafe"
+    left = env.n_steps - steps
+    assert left > 0
+    # the final reward is at least as bad as staying at the worst per-step reward to the end
+    assert r <= -rl_env.MAX_STEP_COST * (left + 1)
+
+
+def test_policy_controller_applies_training_normalization():
+    """A policy trained with VecNormalize must see normalized observations at evaluation."""
+    from ur7e_bench.controllers.learned import PolicyController
+    from ur7e_bench.rl_env import build_obs
+
+    seen = []
+
+    class Spy:
+        def predict(self, o, deterministic=True):
+            seen.append(o.copy())
+            return np.zeros(6), None
+
+    ref = figure_eight(speed=0.5)
+    raw = build_obs(ref.q[0], np.zeros(6), 0.0, ref, np.zeros(6))
+    mean, var = raw + 1.0, np.full(raw.shape, 4.0)
+    c = PolicyController(Spy(), obs_mean=mean, obs_var=var)
+    c.reset(ref)
+
+    class Obs:
+        t, q, qd = 0.0, ref.q[0], np.zeros(6)
+    c.act(Obs, ref)
+    assert np.allclose(seen[-1], -0.5, atol=1e-6)          # (raw - (raw + 1)) / sqrt(4)
