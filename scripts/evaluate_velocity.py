@@ -1,7 +1,7 @@
 """Evaluate velocity-interface controllers tuned on randomized plants.
 
-Reads results/tuned_gains_velocity_dr.json (from
-`python scripts/tune.py --mode velocity --dr 6`) and evaluates every tuning seed:
+Reads results/tuned_gains_velocity_dr[_<task>].json (from
+`python scripts/tune.py --mode velocity --dr 6 [--task wrist]`) and evaluates every tuning seed:
 
 * held-out randomized plants: HELDOUT_PLANTS plants drawn from the training
   distribution with a seed never used for tuning, at every sweep speed;
@@ -10,11 +10,14 @@ Reads results/tuned_gains_velocity_dr.json (from
 Rows are labelled with interface and decision rate. A trained RL policy can be
 added later through controllers.learned.PolicyController.
 
-Usage:   python scripts/evaluate_velocity.py
-Outputs: results/metrics_velocity.csv, results/rmse_vs_speed_velocity.png
+Usage:   python scripts/evaluate_velocity.py [--task figure8|wrist] [--cost position|pose]
+Outputs: results/metrics_velocity[_<task>][_pose].csv, results/rmse_vs_speed_velocity[_<task>][_pose].png
+         (no task suffix for figure8). Top row: position L2 RMSE; bottom row: orientation
+         RMS angle error. Shaded speeds: the joint reference exceeds the speed limit.
 """
 from __future__ import annotations
 
+import argparse
 import csv
 import json
 import pathlib
@@ -35,7 +38,7 @@ from ur7e_bench.env import UREnv  # noqa: E402
 from ur7e_bench.metrics import tracking_metrics  # noqa: E402
 from ur7e_bench.model import PlantParams  # noqa: E402
 from ur7e_bench.randomization import OOD_PAYLOAD_KG, sample_plant  # noqa: E402
-from ur7e_bench.references import figure_eight  # noqa: E402
+from ur7e_bench.references import TASKS  # noqa: E402
 
 SPEEDS = (0.25, 0.5, 0.75, 1.0)
 HELDOUT_PLANTS = 4
@@ -48,14 +51,24 @@ INK, INK2, MUTED, GRID, AXIS, SURFACE = "#0b0b0b", "#52514e", "#898781", "#e1e0d
 
 
 def main():
-    tuned = json.loads((ROOT / "results" / "tuned_gains_velocity_dr.json").read_text())
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--task", choices=sorted(TASKS), default="figure8")
+    ap.add_argument("--cost", choices=("position", "pose"), default="position",
+                    help="which tuning to evaluate (see tune.py --cost)")
+    args = ap.parse_args()
+    sfx = ("" if args.task == "figure8" else "_" + args.task) + ("" if args.cost == "position" else "_" + args.cost)
+    tuned = json.loads((ROOT / "results" / f"tuned_gains_velocity_dr{sfx}.json").read_text())
+    if (tuned.get("task", "figure8"), tuned.get("cost", "position")) != (args.task, args.cost):
+        raise SystemExit(f"gains file was tuned on {tuned.get('task', 'figure8')}/{tuned.get('cost', 'position')}, "
+                         f"not {args.task}/{args.cost}")
     rng = np.random.default_rng(HELDOUT_SEED)
     scenarios = {
         "held-out randomized plants": [sample_plant(rng) for _ in range(HELDOUT_PLANTS)],
         f"unmodeled +{OOD_PAYLOAD_KG:g} kg payload (out of distribution)":
             [PlantParams(extra_payload_kg=OOD_PAYLOAD_KG)],
     }
-    refs = {s: figure_eight(speed=s) for s in SPEEDS}
+    refs = {s: TASKS[args.task](speed=s) for s in SPEEDS}
+    over = [s for s in SPEEDS if getattr(refs[s], "limit_ratio", 0.0) > 1.0]
     rows, series = [], {}
     for scen, plants in scenarios.items():
         for name, runs in tuned["controllers"].items():
@@ -67,47 +80,61 @@ def main():
                         env = UREnv(plant=plant, mode="velocity", sensor_noise_std=SENSOR_NOISE, seed=i)
                         r = env.run(MAKERS[name](**run["best_params"]), refs[s])
                         m = tracking_metrics(r)
-                        vals.append(m["ee_rmse_mm"])
+                        vals.append((m["ee_rmse_mm"], m["ori_rms_deg"]))
                         rows.append({"scenario": scen, "controller": name, "tuning_seed": run["seed"],
                                      "plant_index": i, "mode": r.mode, "rate_hz": r.rate_hz,
                                      "speed": s, **m})
-                    per_seed.append(float(np.mean(vals)))   # mean over plants for this tuning seed
-                series[(scen, name, s)] = per_seed
-            print(scen, name, [f"{np.median(series[(scen, name, s)]):.2f}" for s in SPEEDS])
+                    per_seed.append(np.mean(vals, axis=0))   # mean over plants for this tuning seed
+                series[(scen, name, s)] = np.array(per_seed)   # (seeds, 2): [mm, deg]
+            print(scen, name, "pos mm", [f"{np.median(series[(scen, name, s)][:, 0]):.2f}" for s in SPEEDS],
+                  "ori deg", [f"{np.median(series[(scen, name, s)][:, 1]):.2f}" for s in SPEEDS], flush=True)
 
     out = ROOT / "results"
-    with open(out / "metrics_velocity.csv", "w", newline="") as f:
+    with open(out / f"metrics_velocity{sfx}.csv", "w", newline="") as f:
         w = csv.DictWriter(f, fieldnames=list(rows[0].keys()))
         w.writeheader()
         w.writerows(rows)
 
     plt.rcParams.update({"font.size": 10, "axes.edgecolor": AXIS, "axes.labelcolor": INK2,
                          "xtick.color": MUTED, "ytick.color": MUTED, "text.color": INK})
-    fig, axes = plt.subplots(1, 2, figsize=(10, 4), facecolor=SURFACE)
-    for ax, scen in zip(axes, scenarios):
-        ax.set_facecolor(SURFACE)
-        for name in tuned["controllers"]:
-            v = np.array([series[(scen, name, s)] for s in SPEEDS])
-            med = np.median(v, axis=1)
-            ax.plot(SPEEDS, med, "-o", color=COLORS[name], lw=2, ms=8,
-                    markeredgecolor=SURFACE, markeredgewidth=2, label=name)
-            ax.vlines(SPEEDS, v.min(axis=1), v.max(axis=1), color=COLORS[name], lw=2)
-        ax.set_title(scen, color=INK, fontsize=10.5, loc="left")
-        ax.set_xlabel("trajectory speed (x of base figure-8)")
-        ax.set_ylabel("end-effector L2 RMSE [mm]")
-        ax.set_xticks(SPEEDS)
-        ax.set_xlim(0.15, 1.1)
-        ax.set_ylim(bottom=0)
-        ax.grid(axis="y", color=GRID, lw=0.8)
-        for sp in ("top", "right"):
-            ax.spines[sp].set_visible(False)
-    axes[0].legend(frameon=False, loc="upper left", fontsize=9)
-    fig.suptitle("Velocity interface (PolyScope 5.22), all tuned on the same randomized plants; "
-                 "markers = median of 3 tuning seeds, bars = min-max", fontsize=9.5, color=INK2,
-                 x=0.01, ha="left")
+    fig, axes = plt.subplots(2, 2, figsize=(10, 7), facecolor=SURFACE, sharex=True)
+    ylabels = ("end-effector L2 RMSE [mm]", "orientation RMS error [deg]")
+    for col, scen in enumerate(scenarios):
+        for row in range(2):
+            ax = axes[row, col]
+            ax.set_facecolor(SURFACE)
+            if over:   # one band from midway below the first infeasible speed to the axis end
+                lo = min(over)
+                below = [s for s in SPEEDS if s < lo]
+                ax.axvspan((lo + max(below)) / 2 if below else 0.15, 1.1, color=GRID, alpha=0.5, lw=0)
+            for name in tuned["controllers"]:
+                v = np.array([series[(scen, name, s)][:, row] for s in SPEEDS])
+                med = np.median(v, axis=1)
+                ax.plot(SPEEDS, med, "-o", color=COLORS[name], lw=2, ms=8,
+                        markeredgecolor=SURFACE, markeredgewidth=2, label=name)
+                ax.vlines(SPEEDS, v.min(axis=1), v.max(axis=1), color=COLORS[name], lw=2)
+            if row == 0:
+                ax.set_title(scen, color=INK, fontsize=10.5, loc="left")
+            else:
+                ax.set_xlabel(f"trajectory speed (x of base {args.task} path)")
+            ax.set_ylabel(ylabels[row])
+            ax.set_xticks(SPEEDS)
+            ax.set_xlim(0.15, 1.1)
+            if args.task == "wrist":
+                ax.set_yscale("log")
+            else:
+                ax.set_ylim(bottom=0)
+            ax.grid(axis="y", color=GRID, lw=0.8)
+            for sp in ("top", "right"):
+                ax.spines[sp].set_visible(False)
+    axes[0, 0].legend(frameon=False, loc="upper left", fontsize=9)
+    note = "; shaded = joint reference exceeds the joint speed limit" if over else ""
+    fig.suptitle(f"Task {args.task}, {args.cost} cost, velocity interface (PolyScope 5.22), all tuned on the same "
+                 f"randomized plants\nmarkers = median of 3 tuning seeds, bars = min-max{note}", fontsize=9,
+                 color=INK2, x=0.01, ha="left")
     fig.tight_layout()
-    fig.savefig(out / "rmse_vs_speed_velocity.png", dpi=150, facecolor=SURFACE)
-    print("saved results/metrics_velocity.csv and results/rmse_vs_speed_velocity.png")
+    fig.savefig(out / f"rmse_vs_speed_velocity{sfx}.png", dpi=150, facecolor=SURFACE)
+    print(f"saved results/metrics_velocity{sfx}.csv and results/rmse_vs_speed_velocity{sfx}.png")
 
 
 if __name__ == "__main__":

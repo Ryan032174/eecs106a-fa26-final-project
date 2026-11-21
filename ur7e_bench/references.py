@@ -5,6 +5,15 @@ offline to joint references q_ref, qd_ref, qdd_ref with damped-least-squares IK,
 so all controllers - classical or learned - receive identical joint references
 and an identical preview of the future.
 
+Two tasks (TASKS below):
+* figure8 - figure-8 in the x-z plane; joint reference always within the speed limits.
+* wrist   - the HARD task: a straight 10 cm sweep near the wrist singularity
+            (wrist_2 close to 0). The tool moves at a modest speed (~0.3 m/s peak at
+            speed 1.0), but the IK joint reference for wrist_1/wrist_3 exceeds the
+            180 deg/s limit, so no controller can follow it exactly: each must trade
+            position error, orientation error and joint limits. This is where a
+            task-space controller (NMPC) can differ from joint-space ones.
+
 Every reference starts AND ends at rest (quintic speed ramps at both ends), so
 tracking error reflects control, not an impossible initial condition or a
 reference that freezes while the arm is still moving.
@@ -134,3 +143,48 @@ def figure_eight(
     if np.any(peak > VELOCITY_LIMITS):
         raise ValueError(f"speed {speed}: joint speed limit exceeded {peak}")
     return ref
+
+
+def wrist_sweep(
+    speed: float = 1.0,
+    base_period: float = 2.0,
+    amp: float = 0.10,
+    wrist2: float = -0.15,
+    n_periods: float = 1.0,
+    t_ramp: float = 1.0,
+) -> Reference:
+    """HARD task: back-and-forth sweep along world x close to the wrist singularity.
+
+    Starts from HOME_Q with wrist_2 set to `wrist2` rad (singular at 0); the tool
+    orientation is held fixed. speed scales the path rate (period = base_period / speed).
+    Unlike figure_eight, the joint reference is ALLOWED to exceed the speed limits
+    (that is the point of the task); the excess is stored in the attribute
+    `limit_ratio` = peak |qd_ref| / limit over joints.
+    """
+    q_start = HOME_Q.copy()
+    q_start[4] = wrist2
+    period = base_period / speed
+    duration = 2 * t_ramp + n_periods * period
+    t = np.arange(0.0, duration + REF_DT / 2, REF_DT)
+    th = _phase(t, period, t_ramp)
+
+    model = build_model(NOMINAL)
+    data = mujoco.MjData(model)
+    sid = model.site("tcp").id
+    data.qpos[:] = q_start
+    mujoco.mj_forward(model, data)
+    c = data.site_xpos[sid].copy()
+    R0 = data.site_xmat[sid].reshape(3, 3).copy()
+
+    p = c + amp * np.sin(th)[:, None] * np.array([1.0, 0.0, 0.0])
+    Q = solve_ik(model, data, sid, p, R0, q_start)
+    qd = np.gradient(Q, REF_DT, axis=0)
+    qdd = np.gradient(qd, REF_DT, axis=0)
+    qd[0] = qd[-1] = 0.0
+    qdd[0] = qdd[-1] = 0.0
+    ref = Reference(t=t, q=Q, qd=qd, qdd=qdd, p=p, name=f"wrist_x{speed:g}", R=R0)
+    ref.limit_ratio = float((np.abs(qd).max(axis=0) / VELOCITY_LIMITS).max())
+    return ref
+
+
+TASKS = {"figure8": figure_eight, "wrist": wrist_sweep}

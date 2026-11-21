@@ -54,17 +54,24 @@ def tracking_metrics(r, t_transient: float = 1.0) -> dict:
     return out
 
 
-def episode_cost(r, w_tau: float = 1e-9, w_dtau: float = 1e-6) -> float:
+def episode_cost(r, w_tau: float = 1e-9, w_dtau: float = 1e-6, ori_lever_m: float = 0.0) -> float:
     """Undiscounted mean of the shared per-step cost
-    c_k = ||p_k - p_ref,k||_2^2 + w_tau ||tau_k||_2^2 + w_dtau ||tau_k - tau_(k-1)||_2^2
-    (positions in metres, torques in Nm). Weights keep tracking dominant: most of
+    c_k = ||p_k - p_ref,k||_2^2 + (L theta_k)^2 + w_tau ||tau_k||_2^2 + w_dtau ||tau_k - tau_(k-1)||_2^2
+    (positions in metres, torques in Nm, theta_k = orientation error angle in rad).
+    L = ori_lever_m converts orientation error to an equivalent tool-tip distance:
+    0 (default, "position" cost) ignores orientation; 0.1 m ("pose" cost) makes
+    1 deg count like 1.75 mm. Weights keep tracking dominant: most of
     ||tau||_2 is required feedforward, so a large w_tau would penalize the
     feedforward itself. The same c_k is the RL reward's negative.
-    NOTE: orientation/limit terms still to be agreed by the team (design issue 3)."""
+    NOTE: which cost is THE shared one is still a team decision (design issue 3)."""
     e2 = np.sum((r.tcp - r.tcp_ref) ** 2, axis=1)
     t2 = np.sum(r.tau**2, axis=1)
     dt2 = np.concatenate([[0.0], np.sum(np.diff(r.tau, axis=0) ** 2, axis=1)])
     c = e2 + w_tau * t2 + w_dtau * dt2
+    if ori_lever_m > 0.0:
+        E = r.tcp_R @ r.tcp_R_ref.T
+        th = np.arccos(np.clip((np.trace(E, axis1=1, axis2=2) - 1.0) / 2.0, -1.0, 1.0))
+        c = c + (ori_lever_m * th) ** 2
     if not np.all(np.isfinite(c)) or len(c) < len(r.t):
         return np.inf
     return float(np.mean(c))

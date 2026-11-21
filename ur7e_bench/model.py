@@ -24,6 +24,8 @@ Placeholders that must be measured or confirmed (see README):
 from __future__ import annotations
 
 import copy
+import os
+import uuid
 import dataclasses
 import pathlib
 import xml.etree.ElementTree as ET
@@ -154,10 +156,15 @@ def build_model(p: PlantParams | None = None) -> mujoco.MjModel:
     """Compile a model. Meshes are resolved relative to models/ur5e/."""
     p = p or PlantParams()
     xml = _build_xml(p)
-    # Write next to the meshes so meshdir="assets" resolves.
-    path = MODEL_DIR / "_generated.xml"
+    # Write next to the meshes so meshdir="assets" resolves. One file per process
+    # and call: a shared file let parallel runs read each other's (or a half-written)
+    # model. Removed right after compiling.
+    path = MODEL_DIR / f"_generated_{os.getpid()}_{uuid.uuid4().hex[:8]}.xml"
     path.write_text(xml)
-    model = mujoco.MjModel.from_xml_path(str(path))
+    try:
+        model = mujoco.MjModel.from_xml_path(str(path))
+    finally:
+        path.unlink(missing_ok=True)
     return model
 
 

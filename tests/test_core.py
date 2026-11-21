@@ -6,7 +6,7 @@ from ur7e_bench.controllers.classical import ComputedTorque
 from ur7e_bench.env import UREnv
 from ur7e_bench.metrics import tracking_metrics
 from ur7e_bench.model import HOME_Q, NOMINAL, TORQUE_LIMITS, build_model
-from ur7e_bench.references import figure_eight
+from ur7e_bench.references import TASKS, figure_eight, wrist_sweep
 
 
 class Zero(Controller):
@@ -316,3 +316,62 @@ def test_nmpc_linearization_matches_finite_differences():
     eps = 1e-6
     Jfd = np.column_stack([(c._fk(q + eps * np.eye(6)[i])[0] - p0) / eps for i in range(6)])
     assert np.abs(Jfd - Jp).max() < 1e-5
+
+
+def test_wrist_task_is_hard_but_kinematically_consistent():
+    """The hard task holds pose exactly in IK, starts and ends at rest, stays near the
+    wrist singularity, and its joint reference exceeds the speed limit only at high speed."""
+    slow, fast = wrist_sweep(speed=0.25), wrist_sweep(speed=1.0)
+    assert set(TASKS) == {"figure8", "wrist"}
+    assert slow.limit_ratio < 1.0 < fast.limit_ratio
+    m = build_model(NOMINAL)
+    d = mujoco.MjData(m)
+    sid = m.site("tcp").id
+    for k in range(0, len(fast.t), 250):
+        d.qpos[:] = fast.q[k]
+        mujoco.mj_kinematics(m, d)
+        assert np.linalg.norm(d.site_xpos[sid] - fast.p[k]) < 1e-6
+        E = d.site_xmat[sid].reshape(3, 3) @ fast.R.T
+        assert np.degrees(np.arccos(np.clip((np.trace(E) - 1) / 2, -1, 1))) < 1e-3
+    assert np.abs(fast.q[:, 4]).max() < 0.5          # wrist_2 stays close to its singular value 0
+    for ref in (slow, fast):
+        assert np.allclose(ref.qd[[0, -1]], 0)
+
+
+def test_build_model_is_safe_in_parallel():
+    """Each build compiles its own file: concurrent builds with different plants
+    must each get their own masses (a shared file once let runs read each other's)."""
+    from concurrent.futures import ThreadPoolExecutor
+    from ur7e_bench.model import PlantParams
+    payloads = [0.0, 0.5, 1.0, 1.5] * 3
+
+    def total_mass(kg):
+        return float(build_model(PlantParams(extra_payload_kg=kg)).body_mass.sum())
+
+    with ThreadPoolExecutor(max_workers=6) as ex:
+        masses = list(ex.map(total_mass, payloads))
+    base = masses[0]
+    assert np.allclose(np.array(masses) - base, np.array(payloads) - payloads[0], atol=1e-9)
+    import os
+    import pathlib
+    mine = f"_generated_{os.getpid()}_*.xml"   # other processes (a running tuner) may have files in flight
+    assert list((pathlib.Path(__file__).resolve().parent.parent / "models" / "ur5e").glob(mine)) == []
+
+
+def test_pose_cost_counts_orientation():
+    """The pose cost adds (0.1 m * angle)^2; the position cost ignores orientation."""
+    from ur7e_bench.metrics import episode_cost
+    ref = wrist_sweep(speed=0.25)
+
+    class R:  # minimal rollout: perfect position, constant 1 deg orientation error
+        pass
+    n = 50
+    a = np.radians(1.0)
+    Rz = np.array([[np.cos(a), -np.sin(a), 0], [np.sin(a), np.cos(a), 0], [0, 0, 1]])
+    R.t = np.arange(n) * 0.002
+    R.tcp = R.tcp_ref = np.zeros((n, 3))
+    R.tau = np.zeros((n, 6))
+    R.tcp_R = np.repeat((Rz @ ref.R)[None], n, axis=0)
+    R.tcp_R_ref = ref.R
+    assert episode_cost(R) == 0.0
+    assert np.isclose(episode_cost(R, ori_lever_m=0.1), (0.1 * a) ** 2)

@@ -20,7 +20,7 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 # path: (first docstring line must start with, names the file must define)
 FILES = {
     "ur7e_bench/model.py": ("Build MuJoCo models of the UR5e/UR7e", ["build_model", "PlantParams"]),
-    "ur7e_bench/references.py": ("Reference trajectories shared by every controller", ["figure_eight"]),
+    "ur7e_bench/references.py": ("Reference trajectories shared by every controller", ["figure_eight", "wrist_sweep", "TASKS"]),
     "ur7e_bench/env.py": ("Shared simulation environment", ["UREnv"]),
     "ur7e_bench/metrics.py": ("Metrics. Norms are stated explicitly", ["tracking_metrics", "episode_cost"]),
     "ur7e_bench/randomization.py": ("Single source of truth for domain randomization", ["sample_plant"]),

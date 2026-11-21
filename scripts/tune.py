@@ -36,7 +36,7 @@ from ur7e_bench.env import UREnv  # noqa: E402
 from ur7e_bench.metrics import episode_cost  # noqa: E402
 from ur7e_bench.model import PlantParams  # noqa: E402
 from ur7e_bench.randomization import training_conditions  # noqa: E402
-from ur7e_bench.references import figure_eight  # noqa: E402
+from ur7e_bench.references import TASKS  # noqa: E402
 
 FIXED_PLANT_SPEEDS = (0.5, 1.0)   # used without --dr (original torque baselines)
 # Joint-angle noise std [rad] (velocity noise is 10x). PLACEHOLDER until measured.
@@ -56,13 +56,13 @@ SPACES = {
             kp=tr.suggest_float("kp", 1.0, 100.0, log=True),
             ki=tr.suggest_float("ki", 0.0, 2000.0)),
         "MPC": lambda tr: VelocityMPC(
-            w_v=tr.suggest_float("w_v", 1e-5, 1e-1, log=True),
+            w_v=tr.suggest_float("w_v", 1e-7, 1e-1, log=True),
             w_du=tr.suggest_float("w_du", 1e-6, 1e-1, log=True),
             # > 1 would over-correct the disturbance estimate every step: a real limit
             dist_gain=tr.suggest_float("dist_gain", 0.02, 1.0)),
         "NMPC": lambda tr: TaskSpaceNMPC(
             w_r=tr.suggest_float("w_r", 1e-5, 1.0, log=True),
-            w_v=tr.suggest_float("w_v", 1e-5, 1e-1, log=True),
+            w_v=tr.suggest_float("w_v", 1e-7, 1e-1, log=True),
             w_du=tr.suggest_float("w_du", 1e-6, 1e-1, log=True),
             dist_gain=tr.suggest_float("dist_gain", 0.02, 1.0)),
     },
@@ -76,6 +76,10 @@ def main():
     ap.add_argument("--trials", type=int, default=30)
     ap.add_argument("--seeds", type=int, default=3)
     ap.add_argument("--only", nargs="+", help="tune only these controllers")
+    ap.add_argument("--task", choices=sorted(TASKS), default="figure8",
+                    help="figure8 (default) or wrist (hard: sweep near the wrist singularity)")
+    ap.add_argument("--cost", choices=("position", "pose"), default="position",
+                    help="position (default) or pose (adds orientation error, 0.1 m lever)")
     ap.add_argument("--out")
     args = ap.parse_args()
 
@@ -86,16 +90,19 @@ def main():
             ap.error(f"unknown controller(s) {sorted(unknown)} for mode {args.mode}: {sorted(spaces)}")
         spaces = {k: v for k, v in spaces.items() if k in args.only}
     out = pathlib.Path(args.out or ("results/tuned_gains.json" if args.mode == "torque" and not args.dr
-                                    else f"results/tuned_gains_{args.mode}{'_dr' if args.dr else ''}.json"))
+                                    else f"results/tuned_gains_{args.mode}{'_dr' if args.dr else ''}"
+                                         f"{'' if args.task == 'figure8' else '_' + args.task}"
+                                         f"{'' if args.cost == 'position' else '_' + args.cost}.json"))
     optuna.logging.set_verbosity(optuna.logging.WARNING)
     refs = {}
 
     def ref(speed):
         if speed not in refs:
-            refs[speed] = figure_eight(speed=speed)
+            refs[speed] = TASKS[args.task](speed=speed)
         return refs[speed]
 
-    results = {"mode": args.mode, "dr_conditions": args.dr, "trials_per_seed": args.trials,
+    lever = 0.1 if args.cost == "pose" else 0.0
+    results = {"task": args.task, "cost": args.cost, "mode": args.mode, "dr_conditions": args.dr, "trials_per_seed": args.trials,
                "sensor_noise_std": SENSOR_NOISE, "controllers": {}}
     if not args.dr:
         results["train_speeds"] = FIXED_PLANT_SPEEDS
@@ -116,7 +123,7 @@ def main():
                 for env, (_, speed) in zip(envs, conds):
                     r = env.run(make(trial), ref(speed))
                     steps += len(r.t)
-                    costs.append(episode_cost(r))
+                    costs.append(episode_cost(r, ori_lever_m=lever))
                 return float(np.mean(costs))
 
             study = optuna.create_study(sampler=optuna.samplers.TPESampler(seed=seed))
@@ -144,8 +151,9 @@ def main():
     if args.only and out.exists():
         # Re-tuning a subset: keep the other controllers' results in the file.
         old = json.loads(out.read_text())
-        for k in ("mode", "dr_conditions", "trials_per_seed"):
-            if old.get(k) != results[k]:
+        defaults = {"task": "figure8", "cost": "position"}
+        for k in ("task", "cost", "mode", "dr_conditions", "trials_per_seed"):
+            if old.get(k, defaults.get(k)) != results[k]:
                 raise SystemExit(f"{out} was made with {k}={old.get(k)}, not {results[k]}; use --out")
         old["controllers"].update(results["controllers"])
         results = old
