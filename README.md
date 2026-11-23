@@ -43,6 +43,7 @@ reference but is not the main comparison.
 
 ```
 models/ur5e/                  UR5e meshes + Menagerie source XML (BSD-3, see LICENSE)
+models/robotiq_hande/         supplied Hand-E MJCF + STL meshes (BSD-2, see LICENSE)
 ur7e_bench/
   model.py                    nominal and plant models (gripper, payload, friction)
   references.py               tasks: figure8 and wrist (hard) -> IK -> q, qd, qdd (+ shared preview)
@@ -163,12 +164,25 @@ Medians over 3 tuning seeds, held-out plants, speed 1.0x:
 | item | where | current value |
 |---|---|---|
 | velocity servo: bandwidth, delay, accel limit | `env.py` | 50 rad/s, 2 steps (4 ms), 40 rad/s^2 |
-| gripper mass and CoM (Robotiq, exact model unknown) | `model.py` | 1.0 kg, 7 cm |
-| TCP offset | `model.py` | 15 cm |
+| Hand-E housing inertia, mounting and contact geometry | `models/robotiq_hande/hande.xml` | supplied approximations; confirm on hardware |
+| TCP offset | `model.py` | 13.5 cm from flange, from supplied Hand-E model |
 | residual friction | `model.PlantParams` | 0.5/0.1 Nm s/rad viscous, 1.0/0.2 Nm Coulomb |
 | sensor noise | tuning and evaluation scripts | 1e-4 rad |
 
 `servo_id.py` and `kinematics_check.py` replace the first rows once lab data exists.
+
+The benchmark mounts the supplied Robotiq Hand-E at `attachment_site`, with
+its fingers fixed open. Housing and finger inertias total 1 kg; gripper mass
+randomization scales all three bodies and their inertias. The tracking interface
+remains six arm joints and six torque motors. The standalone articulated
+`models/robotiq_hande/hande.xml` and inspection `scene.xml` are preserved unchanged,
+including the finger actuator and coupling. The supplied upstream README describes
+additional example scripts that are not included here. The browser viewer bundles
+both arm and gripper meshes and licenses.
+
+Adding the Hand-E replaces the old cylinder inertia and 15 cm TCP estimate.
+Retune controllers and retrain/re-evaluate policies for this model; historical
+results and checkpoints were produced with the earlier tool approximation.
 
 ## Rules for committing
 

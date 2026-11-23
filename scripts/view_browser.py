@@ -18,6 +18,7 @@ from urllib.request import urlopen
 import webbrowser
 import zipfile
 import hashlib
+import xml.etree.ElementTree as ET
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -26,14 +27,18 @@ ORIGIN = "https://live.mujoco.org"
 
 def model_bundle():
     """Bundle the same nominal XML builder used by the benchmark, plus meshes."""
-    from ur7e_bench.model import MODEL_DIR, NOMINAL, _build_xml
+    from ur7e_bench.model import GRIPPER_DIR, MODEL_DIR, NOMINAL, _build_xml
 
     output = io.BytesIO()
+    root = ET.fromstring(_build_xml(NOMINAL))
+    root.find("compiler").set("meshdir", "assets")
     with zipfile.ZipFile(output, "w", compression=zipfile.ZIP_DEFLATED) as archive:
-        archive.writestr("scene.xml", _build_xml(NOMINAL))
-        for asset in sorted((MODEL_DIR / "assets").glob("*.obj")):
-            archive.write(asset, "assets/" + asset.name)
+        archive.writestr("scene.xml", ET.tostring(root, encoding="unicode"))
+        for mesh in root.findall("./asset/mesh"):
+            filename = mesh.get("file")
+            archive.write(MODEL_DIR.parent / filename, "assets/" + filename)
         archive.write(MODEL_DIR / "LICENSE", "LICENSE")
+        archive.write(GRIPPER_DIR / "LICENSE", "robotiq_hande/LICENSE")
     return output.getvalue()
 
 

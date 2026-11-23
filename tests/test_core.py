@@ -31,6 +31,29 @@ def test_model_has_torque_motors_with_ur_limits():
     assert m.actuator_biastype.max() == 0  # no position servo bias
 
 
+def test_hande_mount_preserves_arm_interface_and_scales_all_tool_inertias():
+    from ur7e_bench.model import PlantParams, TCP_OFFSET_M
+
+    nominal = build_model(NOMINAL)
+    loaded = build_model(PlantParams(gripper_mass_kg=1.4, extra_payload_kg=2.0))
+    assert nominal.nq == nominal.nv == nominal.nu == 6
+    bodies = [nominal.body(name).id for name in
+              ("hande_hande", "hande_hande_left_finger", "hande_hande_right_finger")]
+    assert abs(nominal.body_mass[bodies].sum() - 1.0) < 1e-10
+    np.testing.assert_allclose(loaded.body_mass[bodies], nominal.body_mass[bodies] * 1.4)
+    np.testing.assert_allclose(loaded.body_inertia[bodies], nominal.body_inertia[bodies] * 1.4)
+    np.testing.assert_allclose(nominal.site("tcp").pos, [0, 0, TCP_OFFSET_M])
+    np.testing.assert_allclose(loaded.body("payload").pos, [0, 0, TCP_OFFSET_M])
+    assert loaded.body("payload").mass[0] == 2.0
+    data = mujoco.MjData(nominal)
+    data.qpos[:] = HOME_Q
+    mujoco.mj_forward(nominal, data)
+    flange = nominal.site("attachment_site").id
+    housing = nominal.body("hande_hande").id
+    np.testing.assert_allclose(data.xpos[housing], data.site_xpos[flange], atol=1e-12)
+    np.testing.assert_allclose(data.xmat[housing], data.site_xmat[flange], atol=1e-12)
+
+
 def test_gravity_compensation_holds_pose_with_zero_command():
     # Like UR direct_torque: zero command + robot's gravity comp = arm holds still.
     env = UREnv(plant=NOMINAL, mode="torque")
@@ -427,7 +450,7 @@ def test_model_matches_class_ur7e_kinematics():
     """Our arm matches the course's UR7e kinematics (Lab 3 ur7e_flattened.urdf, base_link
     frame, product of exponentials) to < 2 mm L2 and < 0.01 deg over random configurations,
     after one constant tool-frame offset (Menagerie's wrist_3_link origin sits 99 mm behind
-    the class's flange frame; our TCP site is 151 mm in front of it)."""
+    the class's flange frame; the Hand-E TCP is 135 mm beyond our flange)."""
     from scipy.linalg import expm
     q_pts = np.array([[0, 0, .1625], [0, 0, .1625], [.425, 0, .1625], [.817, .1333, .1625],
                       [.817, .1333, .06285], [.817, .233, .06285]])
@@ -461,7 +484,8 @@ def test_model_matches_class_ur7e_kinematics():
         return np.linalg.inv(Gb) @ G
 
     off = np.linalg.inv(class_fk(np.zeros(6))) @ ours(np.zeros(6))
-    assert abs(off[2, 3] - 0.15) < 0.005                     # TCP 15 cm beyond the flange
+    from ur7e_bench.model import TCP_OFFSET_M
+    assert abs(off[2, 3] - TCP_OFFSET_M) < 0.005
     rng = np.random.default_rng(0)
     for _ in range(100):
         q = rng.uniform(-np.pi, np.pi, 6)

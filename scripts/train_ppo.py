@@ -130,7 +130,7 @@ def experiment_config(args, seed):
 
     git = subprocess.run(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True, capture_output=True)
     paths = [*ROOT.glob("ur7e_bench/**/*.py"), *ROOT.glob("scripts/*.py"), *ROOT.glob("scripts/*.sh"),
-             ROOT / "models/ur5e/ur5e_menagerie.xml", ROOT / "requirements.txt",
+             *ROOT.glob("models/**/*.xml"), *ROOT.glob("models/**/*.stl"), ROOT / "requirements.txt",
              ROOT / "requirements-ppo.txt"]
     ppo = dict(n_steps=args.rollout_steps, batch_size=args.batch_size, learning_rate=3e-4,
                gamma=1.0, gae_lambda=0.95, ent_coef=0.0, clip_range=0.2, target_kl=0.02,

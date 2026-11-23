@@ -18,6 +18,8 @@ def test_bundle_is_self_contained_and_contains_the_benchmark_tool():
         xml = ET.fromstring(archive.read("scene.xml"))
         assert xml.find(".//site[@name='tcp']") is not None
         assert len(xml.findall("./actuator/motor")) == 6
+        assert xml.find(".//body[@name='hande_hande_left_finger']") is not None
+        assert "robotiq_hande/LICENSE" in archive.namelist()
         meshdir = xml.find("compiler").get("meshdir")
         for mesh in xml.findall("./asset/mesh"):
             assert f"{meshdir}/{mesh.get('file')}" in archive.namelist()
