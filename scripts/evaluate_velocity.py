@@ -58,13 +58,19 @@ def main():
     ap.add_argument("--task", choices=sorted(TASKS), default="figure8")
     ap.add_argument("--cost", choices=("position", "pose"), default="position",
                     help="which tuning to evaluate (see tune.py --cost)")
+    ap.add_argument("--gains", help="gains file to evaluate (default results/tuned_gains_velocity_dr[_task][_pose].json); "
+                    "outputs then get the same suffix as the gains file")
     ap.add_argument("--ppo", type=int, nargs="+", default=[], metavar="SEED",
                     help="also evaluate results/ppo_seed{SEED}.zip (one entry per training seed)")
     args = ap.parse_args()
     if args.ppo and (args.task, args.cost) != ("figure8", "position"):
         raise SystemExit("--ppo: the RL env trains on figure8 with the position cost only")
     sfx = ("" if args.task == "figure8" else "_" + args.task) + ("" if args.cost == "position" else "_" + args.cost)
-    tuned = json.loads((ROOT / "results" / f"tuned_gains_velocity_dr{sfx}.json").read_text())
+    gains_path = ROOT / "results" / f"tuned_gains_velocity_dr{sfx}.json"
+    if args.gains:
+        gains_path = pathlib.Path(args.gains)
+        sfx = gains_path.stem.replace("tuned_gains_velocity_dr", "") or sfx
+    tuned = json.loads(gains_path.read_text())
     if (tuned.get("task", "figure8"), tuned.get("cost", "position")) != (args.task, args.cost):
         raise SystemExit(f"gains file was tuned on {tuned.get('task', 'figure8')}/{tuned.get('cost', 'position')}, "
                          f"not {args.task}/{args.cost}")

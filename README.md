@@ -44,7 +44,9 @@ ur7e_bench/
   controllers/nmpc.py         task-space NMPC (real-time iteration)
   controllers/learned.py      wraps a trained policy as a controller
 scripts/
-  tune.py                     Optuna tuning on the shared cost (same budget for everyone)
+  tune.py                     Optuna tuning on the shared cost (same budget for everyone; --plateau: same stopping rule)
+  plot_convergence.py         best-so-far tuning curves per controller and seed (shows the plateau)
+  view_rollout.py             live MuJoCo viewer of one run (push the arm with Ctrl + right-drag)
   evaluate_velocity.py        held-out plants + unmodeled +2 kg payload -> results/
   evaluate.py                 torque-mode evaluation (reference only)
   train_ppo.py                PPO with Stable-Baselines3 (CPU)
@@ -62,6 +64,17 @@ python scripts/tune.py --mode velocity --dr 6                         # figure-8
 python scripts/tune.py --mode velocity --dr 6 --task wrist --cost pose   # hard task, pose cost
 python scripts/evaluate_velocity.py
 python scripts/evaluate_velocity.py --task wrist --cost pose
+```
+
+**Tuning to a plateau (proposed).** `--plateau` tunes every controller until its best cost
+stops improving under one rule (at least `--trials`, then batches of `--patience` trials while a
+batch still lowers the best cost by more than `--tol`, at most `--max-trials`). Seeds and cost
+stay the same for everyone; only the trial count differs, and it is recorded per seed:
+
+```bash
+python scripts/tune.py --mode velocity --dr 6 --plateau --out results/tuned_gains_velocity_dr_plateau.json
+python scripts/plot_convergence.py results/tuned_gains_velocity_dr_plateau.json
+python scripts/evaluate_velocity.py --gains results/tuned_gains_velocity_dr_plateau.json
 ```
 
 Each `tune.py` run takes 10-20 min on a laptop CPU (3 controllers x 3 seeds x 30 trials x 6

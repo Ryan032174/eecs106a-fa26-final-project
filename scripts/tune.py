@@ -11,6 +11,13 @@ Usage:
   python scripts/tune.py                              # torque mode, fixed plant (original baselines)
   python scripts/tune.py --mode velocity --dr 6       # velocity mode, randomized plants (fair protocol)
   python scripts/tune.py --mode velocity --dr 6 --only MPC --trials 40 --seeds 3
+  python scripts/tune.py --mode velocity --dr 6 --plateau          # tune each controller until it stops improving
+
+--plateau (same stopping rule for every controller): run --trials trials, then
+keep adding batches of --patience trials while the batch still lowers the best
+cost by more than --tol (relative), up to --max-trials. The trial count then
+differs per controller and seed, and is recorded with the best-so-far curve.
+Seeds stay the same for every controller (seed = which training robots).
 
 Output: results/tuned_gains.json (torque, no DR) or
         results/tuned_gains_<mode>[_dr].json
@@ -73,7 +80,11 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--mode", choices=sorted(SPACES), default="torque")
     ap.add_argument("--dr", type=int, default=0, help="number of randomized training conditions (0 = fixed plant)")
-    ap.add_argument("--trials", type=int, default=30)
+    ap.add_argument("--trials", type=int, default=30, help="trials per seed (minimum trials with --plateau)")
+    ap.add_argument("--plateau", action="store_true", help="keep tuning until the best cost stops improving")
+    ap.add_argument("--patience", type=int, default=20, help="--plateau: trials per extra batch")
+    ap.add_argument("--tol", type=float, default=0.02, help="--plateau: min relative improvement per batch")
+    ap.add_argument("--max-trials", type=int, default=300, help="--plateau: hard cap on trials per seed")
     ap.add_argument("--seeds", type=int, default=3)
     ap.add_argument("--only", nargs="+", help="tune only these controllers")
     ap.add_argument("--task", choices=sorted(TASKS), default="figure8",
@@ -102,7 +113,8 @@ def main():
         return refs[speed]
 
     lever = 0.1 if args.cost == "pose" else 0.0
-    results = {"task": args.task, "cost": args.cost, "mode": args.mode, "dr_conditions": args.dr, "trials_per_seed": args.trials,
+    results = {"task": args.task, "cost": args.cost, "mode": args.mode, "dr_conditions": args.dr, "trials_per_seed": (f"plateau(min={args.trials},patience={args.patience},tol={args.tol},max={args.max_trials})"
+                                   if args.plateau else args.trials),
                "sensor_noise_std": SENSOR_NOISE, "controllers": {}}
     if not args.dr:
         results["train_speeds"] = FIXED_PLANT_SPEEDS
@@ -128,9 +140,20 @@ def main():
 
             study = optuna.create_study(sampler=optuna.samplers.TPESampler(seed=seed))
             study.optimize(objective, n_trials=args.trials)
+            stop = "fixed budget"
+            if args.plateau:
+                stop = "max trials"
+                while len(study.trials) < args.max_trials:
+                    before = study.best_value
+                    study.optimize(objective, n_trials=min(args.patience, args.max_trials - len(study.trials)))
+                    gain = (before - study.best_value) / before if np.isfinite(before) and before > 0 else np.inf
+                    if gain < args.tol:
+                        stop = f"plateau (last {args.patience} trials improved {100 * gain:.2f}% < {100 * args.tol:g}%)"
+                        break
             runs.append({
                 "seed": seed, "best_params": study.best_params, "best_cost": study.best_value,
                 "best_so_far": np.minimum.accumulate([t.value for t in study.trials]).tolist(),
+                "n_trials": len(study.trials), "stopped": stop,
                 "env_steps": steps, "wall_s": time.time() - t0,
                 "conditions": [{"speed": s, "payload_kg": p.extra_payload_kg,
                                 "gripper_kg": p.gripper_mass_kg} for p, s in conds],
@@ -144,7 +167,7 @@ def main():
                     print(f"  WARNING {name} seed {seed}: {pname}={v:.4g} is at the edge of "
                           f"[{lo:g}, {hi:g}]; widen the range unless the bound is physical", flush=True)
             print(f"{name} seed {seed}: cost {study.best_value:.3e} params {study.best_params} "
-                  f"({time.time() - t0:.0f} s)", flush=True)
+                  f"({len(study.trials)} trials, {stop}, {time.time() - t0:.0f} s)", flush=True)
         results["controllers"][name] = runs
 
     out.parent.mkdir(parents=True, exist_ok=True)
