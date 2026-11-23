@@ -37,7 +37,7 @@ sys.path.insert(0, str(ROOT))
 from ur7e_bench.controllers.classical import VelocityPIDFeedforward  # noqa: E402
 from ur7e_bench.controllers.mpc import VelocityMPC  # noqa: E402
 from ur7e_bench.controllers.nmpc import TaskSpaceNMPC  # noqa: E402
-from ur7e_bench.env import UREnv  # noqa: E402
+from ur7e_bench.env import UREnv, MEASURED_JOINT_NOISE_STD  # noqa: E402
 from ur7e_bench.metrics import tracking_metrics  # noqa: E402
 from ur7e_bench.model import PlantParams  # noqa: E402
 from ur7e_bench.randomization import OOD_PAYLOAD_KG, sample_plant  # noqa: E402
@@ -46,7 +46,7 @@ from ur7e_bench.references import TASKS  # noqa: E402
 SPEEDS = (0.25, 0.5, 0.75, 1.0)
 HELDOUT_PLANTS = 4
 HELDOUT_SEED = 9999          # never used by tune.py (it uses 1000 + tuning seed)
-SENSOR_NOISE = 1e-4
+SENSOR_NOISE = MEASURED_JOINT_NOISE_STD   # measured on the lab arm (env.py)
 MAKERS = {"VelPID+FF": VelocityPIDFeedforward, "MPC": VelocityMPC, "NMPC": TaskSpaceNMPC}
 
 COLORS = {"MPC": "#2a78d6", "VelPID+FF": "#eb6834", "NMPC": "#1baf7a", "PPO": "#8a4fd6"}

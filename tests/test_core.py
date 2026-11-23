@@ -1,5 +1,8 @@
+import pathlib
+
 import mujoco
 import numpy as np
+import pytest
 
 from ur7e_bench.controllers.base import Controller, NominalDynamics
 from ur7e_bench.controllers.classical import ComputedTorque
@@ -7,6 +10,8 @@ from ur7e_bench.env import UREnv
 from ur7e_bench.metrics import tracking_metrics
 from ur7e_bench.model import HOME_Q, NOMINAL, TORQUE_LIMITS, build_model
 from ur7e_bench.references import TASKS, figure_eight, wrist_sweep
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
 
 
 class Zero(Controller):
@@ -423,7 +428,7 @@ def test_model_matches_class_ur7e_kinematics():
     """Our arm matches the course's UR7e kinematics (Lab 3 ur7e_flattened.urdf, base_link
     frame, product of exponentials) to < 2 mm L2 and < 0.01 deg over random configurations,
     after one constant tool-frame offset (Menagerie's wrist_3_link origin sits 99 mm behind
-    the class's flange frame; our TCP site is 151 mm in front of it)."""
+    the class's flange frame; our TCP site is TCP_OFFSET_M in front of it)."""
     from scipy.linalg import expm
     q_pts = np.array([[0, 0, .1625], [0, 0, .1625], [.425, 0, .1625], [.817, .1333, .1625],
                       [.817, .1333, .06285], [.817, .233, .06285]])
@@ -457,7 +462,8 @@ def test_model_matches_class_ur7e_kinematics():
         return np.linalg.inv(Gb) @ G
 
     off = np.linalg.inv(class_fk(np.zeros(6))) @ ours(np.zeros(6))
-    assert abs(off[2, 3] - 0.15) < 0.005                     # TCP 15 cm beyond the flange
+    from ur7e_bench.model import TCP_OFFSET_M
+    assert abs(off[2, 3] - TCP_OFFSET_M) < 0.005             # TCP beyond the flange
     rng = np.random.default_rng(0)
     for _ in range(100):
         q = rng.uniform(-np.pi, np.pi, 6)
@@ -465,3 +471,95 @@ def test_model_matches_class_ur7e_kinematics():
         assert np.linalg.norm(A[:3, 3] - B[:3, 3]) < 2e-3
         E = A[:3, :3].T @ B[:3, :3]
         assert np.degrees(np.arccos(np.clip((np.trace(E) - 1) / 2, -1, 1))) < 1e-2
+
+
+def test_hardware_reorder_and_plan_validation():
+    """Joint states are reordered by name; unsafe step plans are rejected before anything moves."""
+    from ur7e_bench.hardware import JOINT_ORDER, PlanError, StepLimits, reorder, validate_plan
+    import importlib.util
+    names = ["shoulder_pan_joint", "wrist_2_joint", "wrist_3_joint", "wrist_1_joint",
+             "elbow_joint", "shoulder_lift_joint"]                 # order seen on the lab arm
+    vals = [1, 5, 6, 4, 3, 2]
+    assert list(reorder(names, vals)) == [1, 2, 3, 4, 5, 6]
+    with pytest.raises(KeyError):
+        reorder(names[:5], vals[:5])
+    spec = importlib.util.spec_from_file_location("servo_id", ROOT / "scripts" / "servo_id.py")
+    sid = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(sid)
+    t, cmd = sid.plan(4, amps=(0.1, 0.25, 0.4))
+    assert validate_plan(t, cmd, StepLimits()) == 4
+    bad = cmd.copy(); bad[:, 0] = cmd[:, 4]                         # two joints
+    with pytest.raises(PlanError):
+        validate_plan(t, bad, StepLimits())
+    with pytest.raises(PlanError):                                  # 0.4 rad/s > allowed 0.2
+        validate_plan(t, cmd, StepLimits(max_speed=0.2))
+    drift = cmd.copy(); drift[cmd[:, 4] < 0, 4] = 0.0               # never comes back
+    with pytest.raises(PlanError):
+        validate_plan(t, drift, StepLimits())
+    with pytest.raises(PlanError):                                  # above the course's 1 rad/s cap
+        StepLimits(max_speed=1.5)
+    assert len(JOINT_ORDER) == 6
+
+
+def test_step_test_runner_logs_a_fittable_run_and_aborts_safely(tmp_path):
+    """Feed the runner a simulated servo: it finishes, its log fits back to the servo
+    parameters through servo_id.py's CSV reader, and it aborts on excursion or gaps."""
+    from ur7e_bench.hardware import LOG_HEADER, StepTestRunner, write_csv
+    import importlib.util
+    import subprocess
+    import sys
+    spec = importlib.util.spec_from_file_location("servo_id", ROOT / "scripts" / "servo_id.py")
+    sid = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(sid)
+    t, cmd = sid.plan(5, amps=(0.1, 0.25, 0.4))
+    runner = StepTestRunner(t, cmd)
+    wv, d, amax = 40.0, 2, 30.0
+    q, v, hist = np.zeros(6), np.zeros(6), []
+    k = 0
+    while runner.status in ("running", "settling"):
+        tk = k * sid.DT
+        u = runner.step(tk, q, v)
+        hist.append(u[5])
+        ud = hist[-1 - d] if len(hist) > d else 0.0
+        v = v.copy()
+        v[5] += sid.DT * np.clip(wv * (ud - v[5]), -amax, amax)
+        q = q + sid.DT * v
+        k += 1
+    assert runner.status == "done"
+    log = tmp_path / "step.csv"
+    write_csv(log, LOG_HEADER, runner.rows)
+    out = tmp_path / "fit.json"
+    r = subprocess.run([sys.executable, str(ROOT / "scripts" / "servo_id.py"), "fit", str(log), "--out", str(out)],
+                       capture_output=True, text=True)
+    assert r.returncode == 0, r.stdout + r.stderr
+    import json
+    fit = json.loads(out.read_text())["joint5"]
+    assert abs(fit["wv"] - wv) / wv < 0.15 and fit["nrmse"] < 0.1
+
+    runner = StepTestRunner(t, cmd)                                  # excursion -> abort, zero command
+    runner.step(0.0, np.zeros(6), np.zeros(6))
+    q_far = np.zeros(6); q_far[5] = 0.6
+    assert not np.any(runner.step(1.0, q_far, np.zeros(6)))
+    assert runner.status.startswith("aborted")
+    runner = StepTestRunner(t, cmd)                                  # 60 ms gap (seen on the lab arm) is
+    runner.step(0.0, np.zeros(6), np.zeros(6))                       # under the 0.1 s limit; 0.2 s is not
+    runner.step(0.06, np.zeros(6), np.zeros(6))
+    assert runner.status == "running"
+    runner.step(0.26, np.zeros(6), np.zeros(6))
+    assert runner.status.startswith("aborted")
+
+
+def test_viewer_draws_paths_without_a_window():
+    """view.py's path drawing fills a MuJoCo scene (checked without opening a window)."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("view", ROOT / "scripts" / "view.py")
+    view = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(view)
+    from ur7e_bench.controllers.classical import VelocityPIDFeedforward
+    env, r = view.simulate(VelocityPIDFeedforward(), "figure8", 1.0, 0.0)
+    segs = view.path_segments(r.tcp_ref, max_segments=200)
+    assert 100 < len(segs) <= 200
+    scn = mujoco.MjvScene(env.model, maxgeom=300)
+    view.add_path(scn, segs, view.REF_RGBA)
+    view.add_path(scn, segs, view.ACT_RGBA)                  # overflow is clipped, not an error
+    assert scn.ngeom == 300

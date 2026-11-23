@@ -1,0 +1,250 @@
+command interfaces
+	elbow_joint/effort [available] [unclaimed]
+	elbow_joint/position [available] [claimed]
+	elbow_joint/velocity [available] [unclaimed]
+	force_mode/damping [available] [unclaimed]
+	force_mode/disable_cmd [available] [unclaimed]
+	force_mode/force_mode_async_success [available] [unclaimed]
+	force_mode/gain_scaling [available] [unclaimed]
+	force_mode/limits_rx [available] [unclaimed]
+	force_mode/limits_ry [available] [unclaimed]
+	force_mode/limits_rz [available] [unclaimed]
+	force_mode/limits_x [available] [unclaimed]
+	force_mode/limits_y [available] [unclaimed]
+	force_mode/limits_z [available] [unclaimed]
+	force_mode/selection_vector_rx [available] [unclaimed]
+	force_mode/selection_vector_ry [available] [unclaimed]
+	force_mode/selection_vector_rz [available] [unclaimed]
+	force_mode/selection_vector_x [available] [unclaimed]
+	force_mode/selection_vector_y [available] [unclaimed]
+	force_mode/selection_vector_z [available] [unclaimed]
+	force_mode/task_frame_rx [available] [unclaimed]
+	force_mode/task_frame_ry [available] [unclaimed]
+	force_mode/task_frame_rz [available] [unclaimed]
+	force_mode/task_frame_x [available] [unclaimed]
+	force_mode/task_frame_y [available] [unclaimed]
+	force_mode/task_frame_z [available] [unclaimed]
+	force_mode/type [available] [unclaimed]
+	force_mode/wrench_rx [available] [unclaimed]
+	force_mode/wrench_ry [available] [unclaimed]
+	force_mode/wrench_rz [available] [unclaimed]
+	force_mode/wrench_x [available] [unclaimed]
+	force_mode/wrench_y [available] [unclaimed]
+	force_mode/wrench_z [available] [unclaimed]
+	freedrive_mode/abort [available] [unclaimed]
+	freedrive_mode/async_success [available] [unclaimed]
+	freedrive_mode/enable [available] [unclaimed]
+	friction_model/async_success [available] [claimed]
+	friction_model/coulomb_0 [available] [claimed]
+	friction_model/coulomb_1 [available] [claimed]
+	friction_model/coulomb_2 [available] [claimed]
+	friction_model/coulomb_3 [available] [claimed]
+	friction_model/coulomb_4 [available] [claimed]
+	friction_model/coulomb_5 [available] [claimed]
+	friction_model/viscous_0 [available] [claimed]
+	friction_model/viscous_1 [available] [claimed]
+	friction_model/viscous_2 [available] [claimed]
+	friction_model/viscous_3 [available] [claimed]
+	friction_model/viscous_4 [available] [claimed]
+	friction_model/viscous_5 [available] [claimed]
+	gpio/analog_output_domain_cmd [available] [claimed]
+	gpio/io_async_success [available] [claimed]
+	gpio/standard_analog_output_cmd_0 [available] [claimed]
+	gpio/standard_analog_output_cmd_1 [available] [claimed]
+	gpio/standard_digital_output_cmd_0 [available] [claimed]
+	gpio/standard_digital_output_cmd_1 [available] [claimed]
+	gpio/standard_digital_output_cmd_10 [available] [claimed]
+	gpio/standard_digital_output_cmd_11 [available] [claimed]
+	gpio/standard_digital_output_cmd_12 [available] [claimed]
+	gpio/standard_digital_output_cmd_13 [available] [claimed]
+	gpio/standard_digital_output_cmd_14 [available] [claimed]
+	gpio/standard_digital_output_cmd_15 [available] [claimed]
+	gpio/standard_digital_output_cmd_16 [available] [claimed]
+	gpio/standard_digital_output_cmd_17 [available] [claimed]
+	gpio/standard_digital_output_cmd_2 [available] [claimed]
+	gpio/standard_digital_output_cmd_3 [available] [claimed]
+	gpio/standard_digital_output_cmd_4 [available] [claimed]
+	gpio/standard_digital_output_cmd_5 [available] [claimed]
+	gpio/standard_digital_output_cmd_6 [available] [claimed]
+	gpio/standard_digital_output_cmd_7 [available] [claimed]
+	gpio/standard_digital_output_cmd_8 [available] [claimed]
+	gpio/standard_digital_output_cmd_9 [available] [claimed]
+	gpio/tool_voltage_cmd [available] [claimed]
+	hand_back_control/hand_back_control_async_success [available] [claimed]
+	hand_back_control/hand_back_control_cmd [available] [claimed]
+	payload/cog.x [available] [claimed]
+	payload/cog.y [available] [claimed]
+	payload/cog.z [available] [claimed]
+	payload/inertia.ixx [available] [claimed]
+	payload/inertia.ixy [available] [claimed]
+	payload/inertia.ixz [available] [claimed]
+	payload/inertia.iyy [available] [claimed]
+	payload/inertia.iyz [available] [claimed]
+	payload/inertia.izz [available] [claimed]
+	payload/mass [available] [claimed]
+	payload/payload_async_success [available] [claimed]
+	payload/transition_time [available] [claimed]
+	resend_robot_program/resend_robot_program_async_success [available] [claimed]
+	resend_robot_program/resend_robot_program_cmd [available] [claimed]
+	shoulder_lift_joint/effort [available] [unclaimed]
+	shoulder_lift_joint/position [available] [claimed]
+	shoulder_lift_joint/velocity [available] [unclaimed]
+	shoulder_pan_joint/effort [available] [unclaimed]
+	shoulder_pan_joint/position [available] [claimed]
+	shoulder_pan_joint/velocity [available] [unclaimed]
+	speed_scaling/target_speed_fraction_async_success [available] [claimed]
+	speed_scaling/target_speed_fraction_cmd [available] [claimed]
+	tool_contact/tool_contact_set_state [available] [unclaimed]
+	trajectory_passthrough/abort [available] [unclaimed]
+	trajectory_passthrough/setpoint_accelerations_0 [available] [unclaimed]
+	trajectory_passthrough/setpoint_accelerations_1 [available] [unclaimed]
+	trajectory_passthrough/setpoint_accelerations_2 [available] [unclaimed]
+	trajectory_passthrough/setpoint_accelerations_3 [available] [unclaimed]
+	trajectory_passthrough/setpoint_accelerations_4 [available] [unclaimed]
+	trajectory_passthrough/setpoint_accelerations_5 [available] [unclaimed]
+	trajectory_passthrough/setpoint_positions_0 [available] [unclaimed]
+	trajectory_passthrough/setpoint_positions_1 [available] [unclaimed]
+	trajectory_passthrough/setpoint_positions_2 [available] [unclaimed]
+	trajectory_passthrough/setpoint_positions_3 [available] [unclaimed]
+	trajectory_passthrough/setpoint_positions_4 [available] [unclaimed]
+	trajectory_passthrough/setpoint_positions_5 [available] [unclaimed]
+	trajectory_passthrough/setpoint_velocities_0 [available] [unclaimed]
+	trajectory_passthrough/setpoint_velocities_1 [available] [unclaimed]
+	trajectory_passthrough/setpoint_velocities_2 [available] [unclaimed]
+	trajectory_passthrough/setpoint_velocities_3 [available] [unclaimed]
+	trajectory_passthrough/setpoint_velocities_4 [available] [unclaimed]
+	trajectory_passthrough/setpoint_velocities_5 [available] [unclaimed]
+	trajectory_passthrough/time_from_start [available] [unclaimed]
+	trajectory_passthrough/trajectory_size [available] [unclaimed]
+	trajectory_passthrough/transfer_state [available] [unclaimed]
+	wrist_1_joint/effort [available] [unclaimed]
+	wrist_1_joint/position [available] [claimed]
+	wrist_1_joint/velocity [available] [unclaimed]
+	wrist_2_joint/effort [available] [unclaimed]
+	wrist_2_joint/position [available] [claimed]
+	wrist_2_joint/velocity [available] [unclaimed]
+	wrist_3_joint/effort [available] [unclaimed]
+	wrist_3_joint/position [available] [claimed]
+	wrist_3_joint/velocity [available] [unclaimed]
+	zero_ftsensor/zero_ftsensor_async_success [available] [claimed]
+	zero_ftsensor/zero_ftsensor_cmd [available] [claimed]
+state interfaces
+	elbow_joint/effort
+	elbow_joint/position
+	elbow_joint/velocity
+	get_robot_software_version/get_version_bugfix
+	get_robot_software_version/get_version_build
+	get_robot_software_version/get_version_major
+	get_robot_software_version/get_version_minor
+	gpio/analog_io_type_0
+	gpio/analog_io_type_1
+	gpio/analog_io_type_2
+	gpio/analog_io_type_3
+	gpio/digital_input_0
+	gpio/digital_input_1
+	gpio/digital_input_10
+	gpio/digital_input_11
+	gpio/digital_input_12
+	gpio/digital_input_13
+	gpio/digital_input_14
+	gpio/digital_input_15
+	gpio/digital_input_16
+	gpio/digital_input_17
+	gpio/digital_input_2
+	gpio/digital_input_3
+	gpio/digital_input_4
+	gpio/digital_input_5
+	gpio/digital_input_6
+	gpio/digital_input_7
+	gpio/digital_input_8
+	gpio/digital_input_9
+	gpio/digital_output_0
+	gpio/digital_output_1
+	gpio/digital_output_10
+	gpio/digital_output_11
+	gpio/digital_output_12
+	gpio/digital_output_13
+	gpio/digital_output_14
+	gpio/digital_output_15
+	gpio/digital_output_16
+	gpio/digital_output_17
+	gpio/digital_output_2
+	gpio/digital_output_3
+	gpio/digital_output_4
+	gpio/digital_output_5
+	gpio/digital_output_6
+	gpio/digital_output_7
+	gpio/digital_output_8
+	gpio/digital_output_9
+	gpio/program_running
+	gpio/robot_mode
+	gpio/robot_status_bit_0
+	gpio/robot_status_bit_1
+	gpio/robot_status_bit_2
+	gpio/robot_status_bit_3
+	gpio/safety_mode
+	gpio/safety_status_bit_0
+	gpio/safety_status_bit_1
+	gpio/safety_status_bit_10
+	gpio/safety_status_bit_2
+	gpio/safety_status_bit_3
+	gpio/safety_status_bit_4
+	gpio/safety_status_bit_5
+	gpio/safety_status_bit_6
+	gpio/safety_status_bit_7
+	gpio/safety_status_bit_8
+	gpio/safety_status_bit_9
+	gpio/standard_analog_input_0
+	gpio/standard_analog_input_1
+	gpio/standard_analog_output_0
+	gpio/standard_analog_output_1
+	gpio/tool_analog_input_0
+	gpio/tool_analog_input_1
+	gpio/tool_analog_input_type_0
+	gpio/tool_analog_input_type_1
+	gpio/tool_mode
+	gpio/tool_output_current
+	gpio/tool_output_voltage
+	gpio/tool_temperature
+	payload/cog.x
+	payload/cog.y
+	payload/cog.z
+	payload/inertia.ixx
+	payload/inertia.ixy
+	payload/inertia.ixz
+	payload/inertia.iyy
+	payload/inertia.iyz
+	payload/inertia.izz
+	payload/mass
+	shoulder_lift_joint/effort
+	shoulder_lift_joint/position
+	shoulder_lift_joint/velocity
+	shoulder_pan_joint/effort
+	shoulder_pan_joint/position
+	shoulder_pan_joint/velocity
+	speed_scaling/speed_scaling_factor
+	system_interface/initialized
+	tcp_fts_sensor/force.x
+	tcp_fts_sensor/force.y
+	tcp_fts_sensor/force.z
+	tcp_fts_sensor/torque.x
+	tcp_fts_sensor/torque.y
+	tcp_fts_sensor/torque.z
+	tcp_pose/orientation.w
+	tcp_pose/orientation.x
+	tcp_pose/orientation.y
+	tcp_pose/orientation.z
+	tcp_pose/position.x
+	tcp_pose/position.y
+	tcp_pose/position.z
+	tool_contact/tool_contact_result
+	tool_contact/tool_contact_state
+	wrist_1_joint/effort
+	wrist_1_joint/position
+	wrist_1_joint/velocity
+	wrist_2_joint/effort
+	wrist_2_joint/position
+	wrist_2_joint/velocity
+	wrist_3_joint/effort
+	wrist_3_joint/position
+	wrist_3_joint/velocity

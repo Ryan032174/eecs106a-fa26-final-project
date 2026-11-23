@@ -23,7 +23,7 @@ import numpy as np  # noqa: E402
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 from ur7e_bench.controllers.classical import ComputedTorque, PIDFeedforward  # noqa: E402
-from ur7e_bench.env import UREnv  # noqa: E402
+from ur7e_bench.env import UREnv, MEASURED_JOINT_NOISE_STD  # noqa: E402
 from ur7e_bench.metrics import tracking_metrics  # noqa: E402
 from ur7e_bench.model import PlantParams  # noqa: E402
 from ur7e_bench.references import figure_eight  # noqa: E402
@@ -33,7 +33,7 @@ SCENARIOS = {
     "in-distribution (residual friction)": PlantParams(),
     "unmodeled +2 kg payload": PlantParams(extra_payload_kg=2.0),
 }
-SENSOR_NOISE = 1e-4
+SENSOR_NOISE = MEASURED_JOINT_NOISE_STD   # measured on the lab arm (env.py)
 
 # Reference palette (dataviz skill, light mode): categorical slots 1-3 + ink.
 COLORS = {"CTC": "#2a78d6", "PID+FF": "#eb6834", "PID (no feedforward)": "#1baf7a"}

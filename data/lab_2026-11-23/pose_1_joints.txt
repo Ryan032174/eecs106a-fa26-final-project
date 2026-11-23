@@ -1,0 +1,37 @@
+A message was lost!!!
+	total count change:1
+	total count: 1---
+header:
+  stamp:
+    sec: 1795459537
+    nanosec: 124814024
+  frame_id: base_link
+name:
+- shoulder_pan_joint
+- wrist_2_joint
+- wrist_3_joint
+- wrist_1_joint
+- elbow_joint
+- shoulder_lift_joint
+position:
+- 4.483034133911133
+- 1.5839290618896484
+- -3.140564743672506
+- -1.386867032652237
+- -1.429419994354248
+- -1.7723375759520472
+velocity:
+- 0.0
+- 0.0
+- -0.0
+- -0.0
+- -0.0
+- 0.0
+effort:
+- -0.032266803085803986
+- 0.008372319862246513
+- -0.008210700005292892
+- 0.36178678274154663
+- 2.299306631088257
+- 3.032733678817749
+---

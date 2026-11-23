@@ -16,7 +16,7 @@ python -m venv .venv
 .venv\Scripts\activate            # Windows PowerShell;  Linux/macOS: source .venv/bin/activate
 pip install -r requirements.txt
 git config core.hooksPath .githooks   # once per clone: runs the commit check before every commit
-pytest -q                            # 43 tests, about 1 min
+pytest -q                            # 53 tests, about 1-2 min
 ```
 
 PPO training also needs `pip install "stable-baselines3>=2.4"` (pulls in PyTorch, CPU is fine).
@@ -43,12 +43,17 @@ ur7e_bench/
   controllers/mpc.py          linear joint-space MPC on the servo model (OSQP, offset-free)
   controllers/nmpc.py         task-space NMPC (real-time iteration)
   controllers/learned.py      wraps a trained policy as a controller
+  hardware.py                 ROS-free logic for the lab arm: joint reordering, step-test safety
 scripts/
   tune.py                     Optuna tuning on the shared cost (same budget for everyone)
   evaluate_velocity.py        held-out plants + unmodeled +2 kg payload -> results/
   evaluate.py                 torque-mode evaluation (reference only)
   train_ppo.py                PPO with Stable-Baselines3 (CPU)
   servo_id.py                 plan and fit velocity step tests on the real arm
+  hw_record.py                record /joint_states to CSV on the lab PC (read-only)
+  hw_step_test.py             play a step plan on the lab arm (staff approval only) and log it
+  view.py                     replay a controller run in the MuJoCo 3D viewer
+  reproduce.py                regenerate all of results/ with one command
   kinematics_check.py         compare the model's kinematics with tf2_echo poses from the real arm
   check_commit.py             commit check (big files, forbidden types, secrets); run by the hook
 docs/                         lab-session checklists
@@ -57,17 +62,47 @@ tests/                        test_core.py (behaviour), test_files.py (every fil
 
 ## Reproduce the results
 
+One command regenerates everything in `results/` (tuned gains, metrics CSVs, plots):
+
 ```bash
-python scripts/tune.py --mode velocity --dr 6                         # figure-8, position cost
-python scripts/tune.py --mode velocity --dr 6 --task wrist --cost pose   # hard task, pose cost
-python scripts/evaluate_velocity.py
-python scripts/evaluate_velocity.py --task wrist --cost pose
+python scripts/reproduce.py --jobs 4      # all tuning, then all evaluations (~30-60 min)
+python scripts/reproduce.py --eval-only   # keep the tuned gains, redo metrics and plots (~5 min)
+python scripts/reproduce.py --dry-run     # list the individual commands
 ```
 
-Each `tune.py` run takes 10-20 min on a laptop CPU (3 controllers x 3 seeds x 30 trials x 6
-randomized plants). Add `--only MPC NMPC` to re-tune a subset; results merge into the same file.
-Output names: `results/tuned_gains_velocity_dr[_wrist][_pose].json`, and matching
-`metrics_velocity*.csv` and `rmse_vs_speed_velocity*.png`.
+Logs go to `results/logs/` (not committed). Commit `results/` after a run so the team
+sees the same numbers. Optuna is seeded, so reruns give the same gains; stable runs
+match to the printed digits across machines, while runs that go unstable can differ
+slightly (floating-point differences grow in an unstable loop).
+
+## Watch a run
+
+```bash
+python scripts/view.py --controller NMPC --task wrist --cost pose --speed 1.0
+python scripts/view.py --controller VelPID+FF --payload 2.0 --magnify 20 --slowmo 2
+```
+
+Green is the reference path, red the tool's actual path (`--magnify` exaggerates the
+error, which is millimetres). The metrics print in the terminal.
+
+## On the lab robot (lab PC, inside the ros2 container)
+
+Only `ur7e_bench/hardware.py` and the `hw_*.py` scripts run there; they need NumPy
+and ROS 2, not MuJoCo. Always with a partner, hand on the E-stop, and step tests
+only with staff approval (see `docs/`).
+
+```bash
+python3 scripts/hw_record.py --out still.csv          # read-only, Ctrl+C to stop
+python3 scripts/servo_id.py plan --joint 5 --amps 0.1 0.2 --out plan_j5.csv
+python3 scripts/hw_step_test.py --plan plan_j5.csv --dry-run
+python3 scripts/hw_step_test.py --plan plan_j5.csv --out step_j5.csv   # staff present
+python3 scripts/servo_id.py fit step_j5.csv            # on a laptop (needs SciPy)
+```
+
+`hw_step_test.py` switches to `forward_velocity_controller` (as the course's Lab 7
+code does), never commands more than 1 rad/s, aborts to zero if the joint leaves
++-0.5 rad or joint states stop for 0.1 s, and always switches back to
+`scaled_joint_trajectory_controller`.
 
 ## The fairness rules (enforced in code)
 
@@ -107,34 +142,78 @@ with L = 0 m (`--cost position`) or 0.1 m (`--cost pose`, 1 deg counts like 1.75
 **Which cost is the official one is still a team decision.** The RL reward in `rl_env.py`
 is still position-only.
 
-## Current results (simulation, velocity interface, Nov 20)
+## Current results (simulation, velocity interface, Nov 23)
 
-Medians over 3 tuning seeds, held-out plants, speed 1.0x:
+Re-tuned and re-evaluated with the measured sensor noise (1.5e-5 rad), the Hand-E
+mass and the 14 cm TCP. Medians over 3 tuning seeds, held-out plants, speed 1.0x:
 
 | Task / cost | PID+FF | MPC | NMPC |
 |---|---|---|---|
-| figure8 / position: position RMSE | 1.13 mm | 0.50 mm | 0.56 mm |
-| wrist / pose: position RMSE, orientation RMS | 18.3 mm, 6.5 deg | 15.7 mm, 5.8 deg | 1.35 mm, 1.3 deg |
+| figure8 / position: position RMSE | 0.52 mm | 0.50 mm | 0.52 mm |
+| wrist / pose: position RMSE, orientation RMS | 18.4 mm, 6.7 deg | 15.5 mm, 5.8 deg | 0.60 mm, 1.3 deg |
 
-* With an unmodeled +2 kg payload, tuned PID goes unstable on 2 of 3 seeds, on both tasks.
-* Tuned on position only, NMPC games the wrist task (0.5 mm but 8.6 deg tilt); that is why
+* With the measured (7x smaller) noise, tuned PID+FF matches MPC on the figure-8 and
+  stays stable with an unmodeled +2 kg payload on all 3 seeds (0.6-2.3 mm). On the wrist
+  task one of 3 PID seeds still goes unstable with the payload (12-25 mm). The earlier
+  "PID unstable on 2 of 3 seeds" result came from the 1e-4 rad noise placeholder.
+* Tuned on position only, NMPC games the wrist task (0.35 mm but 7 deg tilt); that is why
   the pose cost exists.
 * On the wrist task the joint-space controllers follow an infeasible joint reference; a
   time-scaled reference may be the fairer baseline (open question for the TA).
-* The torque-mode results (`results/tuned_gains.json`, `metrics.csv`, `rmse_vs_speed.png`)
-  predate a fix to parallel model building and should be re-run before anyone uses them.
+* Torque-mode results (`results/tuned_gains.json`, `metrics.csv`) were re-run too.
+* PPO policies trained before Nov 23 used the old noise and TCP: retrain before comparing.
 
-## Placeholders to replace with measurements
+## Model parameters: measured vs placeholder
 
-| item | where | current value |
+| item | where | value | status |
+|---|---|---|---|
+| kinematics | `model.py` | Menagerie UR5e | **checked**: within 1.7 mm / 0.0 deg of the course's UR7e model, and within 1.3 mm / 0.16 deg of the lab arm's reported poses (Nov 23) |
+| joint sensor noise | `env.MEASURED_JOINT_NOISE_STD` | 1.5e-5 rad | **measured** on the lab arm (Nov 23, 62 s at rest) |
+| gripper | `model.py` | Robotiq Hand-E, 1.07 kg | **seen** on the arm; mass from Robotiq's manual; camera mount mass not included; CoM 7 cm estimated |
+| TCP offset | `model.py` | 14 cm | from the course's Lab 5 code (`GRIPPER_LENGTH`) |
+| velocity servo: bandwidth, delay, accel limit | `env.py` | 50 rad/s, 4 ms, 40 rad/s^2 | **placeholder** until step tests (`hw_step_test.py`) |
+| command path | `env.py` | 500 Hz, pi rad/s cap | **to change**: course code streams at ~100 Hz and caps 1 rad/s |
+| residual friction | `model.PlantParams` | 0.5/0.1 Nm s/rad, 1.0/0.2 Nm | placeholder |
+
+Lab arm facts (Nov 23): `/joint_states` at 499 Hz with rare gaps up to 60 ms; the driver
+also offers `forward_effort_controller` and per-joint effort commands, which need
+PolyScope 5.23+ (version on the pendant still to be checked).
+
+## Open questions (keep this list current)
+
+### For course staff / TA
+
+| # | Question | Why it matters | Status |
+|---|---|---|---|
+| 1 | Which PolyScope version runs on the arm? | Torque control on hardware needs 5.23+ | assumed 5.22 (staff, Nov 19); `/dashboard_client/get_polyscope_version` would confirm |
+| 2 | The speed slider reads 20%. Can it be 100% for supervised runs, and does it scale `forward_velocity_controller` commands? | At 20% the servo identification and all hardware tracking would be off | open |
+| 3 | May we book a supervised slot for velocity step tests (one joint, up to 0.4 rad/s; later about 1.2 rad/s to identify the acceleration limit)? | Replaces the placeholder servo model | open |
+| 4 | May every hardware controller use `forward_velocity_controller` (as in Lab 7)? | Our whole hardware path assumes it | likely yes (Lab 7 uses it); confirm |
+| 5 | Is 1 rad/s a class rule or only Lab 7's choice? | Our tasks need up to 2 rad/s at full speed | open |
+| 6 | What does the wrist-camera mount weigh? | Missing tool mass in the model | open |
+| 7 | Is a torque-mode comparison in simulation only enough, with velocity mode on hardware? | Scope | TA asked for torque in sim; assumed yes |
+| 8 | On the wrist task, should joint-space controllers get a time-scaled (feasible) reference? | Fairness of the headline NMPC result | open |
+| 9 | Is the wrist-singularity task the kind of "hard task" wanted, or also a contact or disturbance task? | Scope | open |
+| 10 | Which controllers must run on hardware: all, or the best classical plus the best RL? | Lab time | open |
+
+### For the team
+
+| # | Decision | Current default |
 |---|---|---|
-| velocity servo: bandwidth, delay, accel limit | `env.py` | 50 rad/s, 2 steps (4 ms), 40 rad/s^2 |
-| gripper mass and CoM (Robotiq, exact model unknown) | `model.py` | 1.0 kg, 7 cm |
-| TCP offset | `model.py` | 15 cm |
-| residual friction | `model.PlantParams` | 0.5/0.1 Nm s/rad viscous, 1.0/0.2 Nm Coulomb |
-| sensor noise | tuning and evaluation scripts | 1e-4 rad |
+| 1 | The shared cost: position only or pose (orientation lever 0.1 or 0.15 m), and the effort/smoothness weights | both implemented (`--cost`); pose proposed |
+| 2 | Tuning "as good as possible": convergence rule, per-joint PID gains, tune MPC horizon and rate | fixed budget, 30 trials x 3 seeds (not yet changed) |
+| 3 | Decision rate per controller in torque mode | not set |
+| 4 | RL action space in torque mode: raw torques or a correction on the shared inverse-dynamics feedforward | correction proposed |
+| 5 | Owners: NMPC (Ryan also owns integration), the MJX/Brax GPU port, the second RL method | open |
 
-`servo_id.py` and `kinematics_check.py` replace the first rows once lab data exists.
+### Known gaps (engineering)
+
+* The simulator streams commands at 500 Hz with a pi rad/s cap; the course path is about 100 Hz from Python with a 1 rad/s cap.
+* The velocity-servo model (50 rad/s, 4 ms, 40 rad/s^2) is a placeholder until step tests.
+* PPO was trained with the old noise and TCP: retrain, then evaluate with `evaluate_velocity.py --ppo`.
+* The RL environment trains only the figure-8 with the position cost, in velocity mode.
+* Units of `/joint_states` effort are unverified (probably motor current).
+* `hw_record.py` and `hw_step_test.py` have not yet run on the real ROS setup: start with `--dry-run`.
 
 ## Rules for committing
 

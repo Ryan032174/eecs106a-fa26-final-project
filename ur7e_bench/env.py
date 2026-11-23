@@ -50,6 +50,10 @@ INNER_KD = np.array([100.0, 100.0, 100.0, 25.0, 25.0, 25.0])
 
 # Model of UR's internal velocity servo for "velocity" mode. PLACEHOLDERS:
 # identify from velocity step responses on the lab UR7e.
+# Joint-position sensor noise measured on the lab UR7e (Nov 23, 62 s at rest,
+# /joint_states at 500 Hz): std 1.3-1.8e-5 rad per joint. Used by tuning, evaluation and RL.
+MEASURED_JOINT_NOISE_STD = 1.5e-5
+
 SERVO_BANDWIDTH = 50.0      # wv [rad/s], first-order velocity-loop bandwidth
 SERVO_DELAY_STEPS = 2       # transport delay in 2 ms stream steps (4 ms)
 SERVO_ACC_LIMIT = 40.0      # [rad/s^2] per joint

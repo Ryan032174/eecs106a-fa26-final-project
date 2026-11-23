@@ -32,7 +32,7 @@ from ur7e_bench.controllers.classical import (  # noqa: E402
 )
 from ur7e_bench.controllers.mpc import VelocityMPC  # noqa: E402
 from ur7e_bench.controllers.nmpc import TaskSpaceNMPC  # noqa: E402
-from ur7e_bench.env import UREnv  # noqa: E402
+from ur7e_bench.env import UREnv, MEASURED_JOINT_NOISE_STD  # noqa: E402
 from ur7e_bench.metrics import episode_cost  # noqa: E402
 from ur7e_bench.model import PlantParams  # noqa: E402
 from ur7e_bench.randomization import training_conditions  # noqa: E402
@@ -40,7 +40,7 @@ from ur7e_bench.references import TASKS  # noqa: E402
 
 FIXED_PLANT_SPEEDS = (0.5, 1.0)   # used without --dr (original torque baselines)
 # Joint-angle noise std [rad] (velocity noise is 10x). PLACEHOLDER until measured.
-SENSOR_NOISE = 1e-4
+SENSOR_NOISE = MEASURED_JOINT_NOISE_STD   # measured on the lab arm (env.py)
 
 SPACES = {
     "torque": {

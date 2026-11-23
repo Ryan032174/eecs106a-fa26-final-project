@@ -30,6 +30,7 @@ FILES = {
     "ur7e_bench/controllers/mpc.py": ("Model predictive control on the velocity interface", ["VelocityMPC"]),
     "ur7e_bench/controllers/nmpc.py": ("Task-space nonlinear MPC on the velocity interface", ["TaskSpaceNMPC"]),
     "ur7e_bench/controllers/learned.py": ("Adapter that runs a trained RL policy", ["PolicyController", "load_ppo"]),
+    "ur7e_bench/hardware.py": ("Hardware-side logic for the lab UR7e", ["reorder", "StepTestRunner", "validate_plan"]),
     "scripts/tune.py": ("Tune controllers with Optuna on the shared episode cost", ["SPACES", "main"]),
     "scripts/evaluate.py": ("Evaluate tuned controllers on a speed sweep", ["main"]),
     "scripts/evaluate_velocity.py": ("Evaluate velocity-interface controllers", ["main"]),
@@ -37,6 +38,10 @@ FILES = {
     "scripts/servo_id.py": ("Identify UR's joint velocity servo", ["fit_joint", "plan", "main"]),
     "scripts/train_ppo.py": ("Train a PPO tracking policy", ["main"]),
     "scripts/check_commit.py": ("Pre-commit safety check", ["main"]),
+    "scripts/reproduce.py": ("Regenerate every result in results/ from the code", ["TUNE", "EVAL", "main"]),
+    "scripts/view.py": ("Watch a tuned controller track a task in the MuJoCo 3D viewer", ["main", "simulate", "add_path"]),
+    "scripts/hw_record.py": ("Record /joint_states from the lab UR7e", ["main"]),
+    "scripts/hw_step_test.py": ("Play a single-joint velocity step plan", ["main"]),
 }
 
 

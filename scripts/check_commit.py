@@ -19,7 +19,7 @@ import sys
 from pathlib import Path
 
 MAX_MB = 10.0
-FORBIDDEN_SUFFIXES = {".pdf", ".zip", ".7z", ".tar", ".gz", ".pt", ".pth", ".ckpt", ".pkl", ".npz"}
+FORBIDDEN_SUFFIXES = {".pdf", ".zip", ".7z", ".tar", ".gz", ".tgz", ".pt", ".pth", ".ckpt", ".pkl", ".npz"}
 FORBIDDEN_PARTS = {".venv", "__pycache__", ".pytest_cache", "third_party"}
 SECRET_PATTERNS = [
     re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----"),

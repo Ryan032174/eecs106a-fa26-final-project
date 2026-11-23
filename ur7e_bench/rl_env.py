@@ -25,7 +25,7 @@ import functools
 import gymnasium as gym
 import numpy as np
 
-from .env import STREAM_HZ, UREnv
+from .env import MEASURED_JOINT_NOISE_STD, STREAM_HZ, UREnv
 from .model import PlantParams
 from .randomization import TRAIN_SPEEDS, sample_plant, sample_speed
 from .references import figure_eight
@@ -60,7 +60,7 @@ class URTrackingEnv(gym.Env):
     metadata = {"render_modes": []}
 
     def __init__(self, speeds=TRAIN_SPEEDS, randomize: bool = True,
-                 plant: PlantParams | None = None, sensor_noise_std: float = 1e-4,
+                 plant: PlantParams | None = None, sensor_noise_std: float = MEASURED_JOINT_NOISE_STD,
                  seed: int | None = None):
         super().__init__()
         self.speeds = tuple(speeds)

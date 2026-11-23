@@ -69,9 +69,9 @@ Enter the container and check the robot setup:
 
 ```bash
 distrobox enter ros2
-echo $EE106_UR_ROBOT_NAME
-echo $EE106_UR_ROBOT_IP
-echo $ROS_DISTRO
+echo $EE106_UR_ROBOT_NAME: r2d2
+echo $EE106_UR_ROBOT_IP: 192.168.1.101
+echo $ROS_DISTRO: humble
 mkdir -p ~/lab_1123 && cd ~/lab_1123
 ```
 

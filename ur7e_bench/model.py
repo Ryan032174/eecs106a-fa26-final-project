@@ -15,8 +15,9 @@ column for UR5/UR5e/UR7e (150, 150, 150, 28, 28, 28 Nm), so the UR5e model is us
 as the UR7e model.
 
 Placeholders that must be measured or confirmed (see README):
-* GRIPPER_MASS_KG - the lab arms carry a Robotiq gripper whose exact model and
-  mass are not in the course guide.
+* GRIPPER_MASS_KG - Robotiq Hand-E (seen on the lab arm, Nov 23): 1.07 kg incl.
+  coupling per Robotiq's manual. The wrist-camera mount above it is NOT included
+  (mass unknown); its centre of mass is an estimate.
 * residual friction values in PlantParams - after UR's default friction
   compensation; to be identified on the real arm.
 * ARMATURE - Menagerie's value (0.1 kg m^2), origin undocumented.
@@ -50,9 +51,9 @@ TORQUE_LIMITS = np.array([150.0, 150.0, 150.0, 28.0, 28.0, 28.0])
 # UR5e/UR7e max joint speed is 180 deg/s on all joints.
 VELOCITY_LIMITS = np.full(6, np.pi)
 
-GRIPPER_MASS_KG = 1.0  # PLACEHOLDER: confirm gripper model/mass in the lab.
+GRIPPER_MASS_KG = 1.07  # Robotiq Hand-E incl. coupling (Robotiq manual, sec. 6.2); camera mount not included
 GRIPPER_COM_OFFSET_M = 0.07  # along the tool z-axis from the flange (estimate).
-TCP_OFFSET_M = 0.15  # tool centre point along tool z from the flange (estimate).
+TCP_OFFSET_M = 0.14  # flange -> fingertips; the course's Lab 5 code uses GRIPPER_LENGTH = 0.14 m
 ARMATURE = 0.1
 
 PHYSICS_DT = 0.001  # 1 kHz integration; controllers run at <= 500 Hz.
