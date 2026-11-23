@@ -5,7 +5,8 @@ offline to joint references q_ref, qd_ref, qdd_ref with damped-least-squares IK,
 so all controllers - classical or learned - receive identical joint references
 and an identical preview of the future.
 
-Two tasks (TASKS below):
+Tasks (TASKS below):
+* circle  - 5 cm radius in world y-z, two full turns with smooth speed ramps.
 * figure8 - figure-8 in the x-z plane; joint reference always within the speed limits.
 * wrist   - the HARD task: a straight 10 cm sweep near the wrist singularity
             (wrist_2 close to 0). The tool moves at a modest speed (~0.3 m/s peak at
@@ -28,6 +29,7 @@ import numpy as np
 from .model import HOME_Q, NOMINAL, VELOCITY_LIMITS, build_model
 
 REF_DT = 0.001  # reference sampled at the physics rate
+CIRCLE_CONFIG = dict(radius_m=0.05, base_period_s=2.0, plane="yz", n_periods=2.0, ramp_s=1.0)
 
 
 @dataclasses.dataclass
@@ -187,4 +189,36 @@ def wrist_sweep(
     return ref
 
 
-TASKS = {"figure8": figure_eight, "wrist": wrist_sweep}
+def circle(speed: float = 1.0) -> Reference:
+    """Closed, fixed-orientation circle using the shared CircleTrajectory primitive.
+
+    The documented CIRCLE_CONFIG is shared by training, validation and evaluation.
+    speed scales the cruise rate. Every episode starts/ends at rest at HOME_Q.
+    """
+    from scripts.trajectories import CircleTrajectory
+
+    if not np.isfinite(speed) or speed <= 0:
+        raise ValueError("circle speed must be finite and positive")
+    model = build_model(NOMINAL)
+    data = mujoco.MjData(model)
+    sid = model.site("tcp").id
+    data.qpos[:] = HOME_Q
+    mujoco.mj_forward(model, data)
+    T = np.eye(4)
+    T[:3, :3] = data.site_xmat[sid].reshape(3, 3)
+    T[:3, 3] = data.site_xpos[sid]
+    path = CircleTrajectory(T, radius=CIRCLE_CONFIG["radius_m"],
+                            period=CIRCLE_CONFIG["base_period_s"] / speed, plane=CIRCLE_CONFIG["plane"])
+    t, p, _ = path.rest_to_rest(CIRCLE_CONFIG["n_periods"], CIRCLE_CONFIG["ramp_s"], REF_DT)
+    Q = solve_ik(model, data, sid, p, T[:3, :3], HOME_Q)
+    qd = np.gradient(Q, REF_DT, axis=0)
+    qdd = np.gradient(qd, REF_DT, axis=0)
+    qd[[0, -1]] = 0.0
+    qdd[[0, -1]] = 0.0
+    peak = np.abs(qd).max(axis=0)
+    if np.any(peak > VELOCITY_LIMITS):
+        raise ValueError(f"circle speed {speed}: joint reference exceeds speed limits {peak}")
+    return Reference(t=t, q=Q, qd=qd, qdd=qdd, p=p, name=f"circle_x{speed:g}", R=T[:3, :3].copy())
+
+
+TASKS = {"circle": circle, "figure8": figure_eight, "wrist": wrist_sweep}

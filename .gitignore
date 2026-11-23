@@ -3,11 +3,17 @@ results/_tmp_*
 third_party/
 __pycache__/
 .pytest_cache/
+pytest-cache-files-*/
 *.pyc
 .venv/
+.venv-wsl/
 results/ppo_*
 *.zip
 *.pdf
+*.pkl
+*.pt
+*.pth
+*.ckpt
 
 # Editors / OS
 .vscode/

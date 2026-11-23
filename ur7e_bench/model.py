@@ -29,9 +29,12 @@ import uuid
 import dataclasses
 import pathlib
 import xml.etree.ElementTree as ET
+from typing import TYPE_CHECKING
 
-import mujoco
 import numpy as np
+
+if TYPE_CHECKING:
+    import mujoco
 
 MODEL_DIR = pathlib.Path(__file__).resolve().parent.parent / "models" / "ur5e"
 SOURCE_XML = MODEL_DIR / "ur5e_menagerie.xml"
@@ -154,6 +157,7 @@ def _build_xml(p: PlantParams) -> str:
 
 def build_model(p: PlantParams | None = None) -> mujoco.MjModel:
     """Compile a model. Meshes are resolved relative to models/ur5e/."""
+    import mujoco  # XML export/model inspection can work without native bindings.
     p = p or PlantParams()
     xml = _build_xml(p)
     # Write next to the meshes so meshdir="assets" resolves. One file per process

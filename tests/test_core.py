@@ -99,9 +99,9 @@ def test_rl_env_passes_gymnasium_checker_and_zero_action_is_feedforward():
     obs, _ = env.reset(seed=0)
     done = False
     while not done:
-        obs, r, term, trunc, _ = env.step(np.zeros(6))
+        obs, r, term, trunc, info = env.step(np.zeros(6))
         done = term or trunc
-    assert not term  # pure feedforward never trips the safety stop
+    assert term and not trunc and not info["failed"]
 
 
 def test_policy_adapter_runs_in_shared_harness():
@@ -240,7 +240,9 @@ def _servo_response(sid, cmd, joint):
     ref = figure_eight(speed=0.25)
     ref = dataclasses.replace(ref, t=np.arange(nr) * REF_DT, q=np.repeat(ref.q[:1], nr, 0),
                               qd=np.zeros((nr, 6)), qdd=np.zeros((nr, 6)), p=np.repeat(ref.p[:1], nr, 0))
-    r = UREnv(plant=NOMINAL, mode="velocity").run(Player(), ref)
+    # System-identification steps intentionally leave this synthetic static
+    # reference. Only benchmark tracking episodes use its tracking-error guard.
+    r = UREnv(plant=NOMINAL, mode="velocity").run(Player(), ref, tracking_guard=False)
     assert len(r.qd) >= n - 1                   # the whole plan was played
     m = min(len(r.qd), n)
     return cmd[:m, joint], r.qd[:m, joint]
@@ -322,7 +324,7 @@ def test_wrist_task_is_hard_but_kinematically_consistent():
     """The hard task holds pose exactly in IK, starts and ends at rest, stays near the
     wrist singularity, and its joint reference exceeds the speed limit only at high speed."""
     slow, fast = wrist_sweep(speed=0.25), wrist_sweep(speed=1.0)
-    assert set(TASKS) == {"figure8", "wrist"}
+    assert set(TASKS) == {"circle", "figure8", "wrist"}
     assert slow.limit_ratio < 1.0 < fast.limit_ratio
     m = build_model(NOMINAL)
     d = mujoco.MjData(m)
@@ -381,18 +383,20 @@ def test_rl_unsafe_ending_never_pays():
     """An unsafe ending must cost more than finishing the episode at the worst
     per-step reward, or PPO learns to end episodes early (seen in the first run)."""
     from ur7e_bench import rl_env
+    from ur7e_bench.metrics import MAX_STREAM_COST
     env = rl_env.URTrackingEnv(seed=0)
     env.reset(seed=0)
-    done, steps = False, 0
+    done, steps, total_reward = False, 0, 0.0
     while not done:
-        _, r, term, trunc, _ = env.step(np.ones(6))      # full-scale action: drifts until unsafe
+        _, r, term, trunc, info = env.step(np.ones(6))  # full-scale action: drifts until unsafe
+        total_reward += r
         steps += 1
         done = term or trunc
     assert term, "expected the constant full action to become unsafe"
-    left = env.n_steps - steps
-    assert left > 0
-    # the final reward is at least as bad as staying at the worst per-step reward to the end
-    assert r <= -rl_env.MAX_STEP_COST * (left + 1)
+    assert info["failed"] and env.stream_steps < env.total_stream_steps
+    assert info["episode_cost"] == np.inf
+    assert total_reward < -env.reward_scale * MAX_STREAM_COST
+    assert np.isclose(total_reward, -info["ppo_episode_cost"])
 
 
 def test_policy_controller_applies_training_normalization():

@@ -1,22 +1,14 @@
 """Gymnasium wrapper around the shared UREnv for RL training.
 
-Fairness rules this wrapper enforces (same as the classical baselines):
-* Same plant, same command channel: velocity mode (UR speedj on PolyScope 5.22).
-* Same feedforward: the action is a correction around qd_ref,
-  qd_cmd = qd_ref + ACTION_SCALE * a, a in [-1, 1]^6, exactly the structure of
-  VelocityPIDFeedforward (qd_ref + feedback).
-* Same information: tracking error, joint state, and the shared reference
-  preview (PREVIEW_H points, one control period apart). Plant parameters are
-  never observed by the policy (`info["plant"]` is for logging/critics only).
-* Same objective: reward = -(shared per-step cost), see metrics.episode_cost.
-  Episodes have fixed length unless the state becomes unsafe. Because every
-  reward is negative, ending early must never pay: an unsafe step is charged the
-  worst per-step reward for EVERY step left in the episode (and per-step rewards
-  are clipped at that worst value), so dying is always worse than continuing.
+The actor keeps the original 90 observations and six residual actions. The FULL
+velocity command is held at 50 Hz, including feedforward, exactly as in
+PolicyController/UREnv.run. The last interval can be shorter.
 
-Training distribution (domain randomization): defined once in
-ur7e_bench/randomization.py and shared with the classical tuner. The +2 kg
-payload test is deliberately OUTSIDE that range.
+The base benchmark cost is accumulated at 500 Hz and normalized by episode
+length. Additional large negative rewards penalize the MPC speed/acceleration
+constraints on the raw command, BEFORE servo clipping. With gamma=1, raw return
+equals -metrics.ppo_episode_cost for the matching harness rollout. Failures
+cannot improve return by avoiding future penalties. See docs/PPO_BENCHMARK.md.
 """
 from __future__ import annotations
 
@@ -25,35 +17,21 @@ import functools
 import gymnasium as gym
 import numpy as np
 
-from .env import STREAM_HZ, UREnv
+from .env import STREAM_HZ, SUBSTEPS, UNSAFE_JOINT_ERR, UREnv
+from .metrics import MAX_STREAM_COST, PPO_REWARD_SCALE, completion_cost
+from .constraints import (DEFAULT_CONSTRAINT_PENALTY, VelocityConstraintMonitor,
+                          constraint_penalty, failure_constraint_penalty)
 from .model import PlantParams
+from .policy_interface import ACTION_SCALE, CONTROL_HZ, PREVIEW_H, build_obs, clip_action, velocity_command
 from .randomization import TRAIN_SPEEDS, sample_plant, sample_speed
-from .references import figure_eight
+from .references import TASKS
 
-CONTROL_HZ = 50.0
-ACTION_SCALE = 0.5            # rad/s of velocity correction at |a| = 1
-PREVIEW_H = 10
-W_DACTION = 1e-6              # penalty on action changes (like the w_dtau term)
-UNSAFE_JOINT_ERR = 0.5        # rad; beyond this the episode ends
-MAX_STEP_COST = 50.0          # per-step reward floor (-50 ~ 0.22 m RMS error); also the
-                              # per-remaining-step charge for an unsafe ending.
-                              # (Was a flat 10: the first PPO run, Nov 20, learned to end
-                              # episodes early because 10 < the cost of continuing.)
+REWARD_SCALE = PPO_REWARD_SCALE
 
 
 @functools.lru_cache(maxsize=None)
-def _reference(speed: float):
-    return figure_eight(speed=speed)
-
-
-def build_obs(q, qd, t, ref, prev_action) -> np.ndarray:
-    """Policy observation. Shared by training (URTrackingEnv) and evaluation
-    (controllers.learned.PolicyController) so both see exactly the same inputs."""
-    q_r, qd_r, _ = ref.at(t)
-    q_prev, _ = ref.preview(t, PREVIEW_H, 1.0 / CONTROL_HZ)
-    return np.concatenate([
-        q_r - q, qd_r - qd, q, qd, (q_prev - q).ravel(), prev_action,
-    ]).astype(np.float32)
+def _reference(speed: float, task: str = "figure8"):
+    return TASKS[task](speed=speed)
 
 
 class URTrackingEnv(gym.Env):
@@ -61,17 +39,30 @@ class URTrackingEnv(gym.Env):
 
     def __init__(self, speeds=TRAIN_SPEEDS, randomize: bool = True,
                  plant: PlantParams | None = None, sensor_noise_std: float = 1e-4,
-                 seed: int | None = None):
+                 seed: int | None = None, task: str = "figure8", cost: str = "position",
+                 reward_scale: float = REWARD_SCALE,
+                 constraint_penalty_weight: float = DEFAULT_CONSTRAINT_PENALTY):
         super().__init__()
+        if task not in TASKS or cost not in ("position", "pose"):
+            raise ValueError("unknown task or cost")
+        if not np.isfinite(reward_scale) or reward_scale <= 0:
+            raise ValueError("reward_scale must be finite and positive")
+        if not np.isfinite(constraint_penalty_weight) or constraint_penalty_weight < 0:
+            raise ValueError("constraint_penalty_weight must be finite and nonnegative")
         self.speeds = tuple(speeds)
         self.randomize = randomize
         self.fixed_plant = plant
         self.noise = sensor_noise_std
+        self.task, self.cost = task, cost
+        self.ori_lever_m = 0.1 if cost == "pose" else 0.0
+        self.reward_scale = reward_scale
+        self.constraint_penalty_weight = constraint_penalty_weight
         self.every = int(round(STREAM_HZ / CONTROL_HZ))
         obs_dim = 6 * 5 + 6 * PREVIEW_H  # err, err_d, q, qd, prev action, preview
         self.observation_space = gym.spaces.Box(-np.inf, np.inf, (obs_dim,), np.float32)
         self.action_space = gym.spaces.Box(-1.0, 1.0, (6,), np.float32)
         self._np_random_seed = seed
+        self._done = True
 
     # -- plant sampling (domain randomization)
     def _sample_plant(self) -> PlantParams:
@@ -80,47 +71,98 @@ class URTrackingEnv(gym.Env):
         return sample_plant(self.np_random)
 
     def _obs(self):
-        o = self.sim._obs()  # one noisy measurement per decision
-        return build_obs(o.q, o.qd, self.sim.data.time, self.ref, self.prev_action)
+        # Consume the same measurement stream as UREnv.run, including samples
+        # between decisions. Do not draw additional noise when building features.
+        o = self._last_obs
+        obs = build_obs(o.q, o.qd, o.t, self.ref, self.prev_action)
+        return np.nan_to_num(obs, nan=0.0, posinf=0.0, neginf=0.0)
 
     def reset(self, *, seed=None, options=None):
         super().reset(seed=seed if seed is not None else self._np_random_seed)
         self._np_random_seed = None
         options = options or {}
-        speed = options.get("speed", sample_speed(self.np_random) if self.speeds == TRAIN_SPEEDS
-                            else float(self.np_random.choice(self.speeds)))
-        self.ref = _reference(speed)
-        self.plant = options.get("plant", self._sample_plant())
+        speed = options.get("speed")
+        if speed is None:
+            speed = (sample_speed(self.np_random) if self.speeds == TRAIN_SPEEDS
+                     else float(self.np_random.choice(self.speeds)))
+        self.ref = options.get("reference")
+        if self.ref is None:
+            self.ref = _reference(float(speed), self.task)
+        self.plant = options.get("plant")
+        if self.plant is None:
+            self.plant = self._sample_plant()
+        sim_seed = options.get("sim_seed")
+        if sim_seed is None:
+            sim_seed = int(self.np_random.integers(1 << 31))
         self.sim = UREnv(plant=self.plant, mode="velocity", sensor_noise_std=self.noise,
-                         seed=int(self.np_random.integers(1 << 31)))
-        self.sim.reset(self.ref.q[0])
+                         seed=sim_seed)
+        self._last_obs = self.sim.reset(self.ref.q[0])
         self.prev_action = np.zeros(6)
-        self.n_steps = int(self.ref.duration * CONTROL_HZ)
-        self.k = 0
-        info = {"speed": speed, "plant": self.plant}
+        self.previous_tau = None
+        self.constraint_monitor = VelocityConstraintMonitor(rate_hz=CONTROL_HZ)
+        self.constraint_penalty_sum = 0.0
+        self.total_stream_steps = int(round(self.ref.duration * STREAM_HZ))
+        if self.total_stream_steps <= 0:
+            raise ValueError("reference must contain at least one stream interval")
+        self.n_steps = (self.total_stream_steps + self.every - 1) // self.every
+        self.k = self.stream_steps = 0
+        self.cost_sum = 0.0
+        self._done = False
+        info = {"speed": float(speed), "plant": self.plant}
         return self._obs(), info
 
     def step(self, action):
-        a = np.clip(np.asarray(action, dtype=float), -1.0, 1.0)
-        cost = 0.0
-        tcp_id = self.sim._tcp
-        for _ in range(self.every):
-            t = self.sim.data.time
-            _, qd_r, _ = self.ref.at(t)
-            self.sim._stream_step(qd_r + ACTION_SCALE * a)
-            i = self.ref.index(self.sim.data.time)
-            e = self.sim.data.site_xpos[tcp_id] - self.ref.p[i]
-            cost += float(e @ e)          # same tracking term as episode_cost
-        cost /= self.every
-        cost += W_DACTION * float(np.sum((a - self.prev_action) ** 2))
-        self.prev_action = a
+        if self._done:
+            raise RuntimeError("reset before stepping a completed episode")
+        a = clip_action(action)
+        failure_reason = "" if np.all(np.isfinite(a)) else "invalid_command"
+        command = velocity_command(a, self._last_obs.t, self.ref)
+        interval_cost = 0.0
+        count = 0
+        report = None
+        if not failure_reason:
+            report = self.constraint_monitor.check(command, self._last_obs.qd)
+            for _ in range(min(self.every, self.total_stream_steps - self.stream_steps)):
+                tau, _ = self.sim._stream_step(command)
+                self._last_obs = self.sim._obs()
+                c = self.sim.sample_cost(self.ref, tau, self.previous_tau, self.ori_lever_m)
+                self.previous_tau = tau.copy()
+                # A failed sample has infinite benchmark cost. Its finite PPO
+                # surrogate is bounded, including overflow of inverse dynamics.
+                interval_cost += c if np.isfinite(c) and c < MAX_STREAM_COST else MAX_STREAM_COST
+                count += 1
+                self.stream_steps += 1
+                failure_reason = self.sim.check_failure(self.ref, c)
+                if failure_reason:
+                    break
+        self.cost_sum += interval_cost
+        self.prev_action = np.nan_to_num(a, nan=0.0, posinf=0.0, neginf=0.0)
         self.k += 1
-
-        q_err = np.abs(self.ref.q[self.ref.index(self.sim.data.time)] - self.sim.data.qpos).max()
-        unsafe = (not np.all(np.isfinite(self.sim.data.qpos))) or q_err > UNSAFE_JOINT_ERR
-        reward = max(-cost * 1e3, -MAX_STEP_COST)   # mm^2-scale so PPO sees O(1) rewards
-        if unsafe:
-            reward -= MAX_STEP_COST * (self.n_steps - self.k + 1)
-        terminated = bool(unsafe)
-        truncated = self.k >= self.n_steps
-        return self._obs(), reward, terminated, truncated, {"cost": cost}
+        failed = bool(failure_reason)
+        self._done = failed or self.stream_steps >= self.total_stream_steps
+        step_objective = interval_cost / self.total_stream_steps
+        if failed:
+            step_objective += completion_cost(0.0, self.total_stream_steps, self.stream_steps, True)
+        violations = report.count if report is not None else 0
+        penalty = constraint_penalty(violations, count / STREAM_HZ, self.constraint_penalty_weight)
+        self.constraint_penalty_sum += penalty
+        failure_penalty = (failure_constraint_penalty(self.total_stream_steps, self.stream_steps,
+                                                     STREAM_HZ, self.constraint_penalty_weight)
+                           if failed else 0.0)
+        reward = -self.reward_scale * step_objective - penalty - failure_penalty
+        info = {"cost": interval_cost / count if count else 0.0,
+                "constraint_penalty": penalty, "failure_constraint_penalty": failure_penalty,
+                "speed_constraint_count": int(np.count_nonzero(report.speed)) if report is not None else 0,
+                "acceleration_constraint_count": int(np.count_nonzero(report.acceleration)) if report is not None else 0,
+                "stream_steps": count, "physics_steps": count * SUBSTEPS,
+                "simulated_time_s": count / STREAM_HZ,
+                "failed": failed, "failure_reason": failure_reason}
+        if self._done:
+            training_cost = completion_cost(self.cost_sum, self.total_stream_steps, self.stream_steps, failed)
+            info.update(episode_cost=np.inf if failed else self.cost_sum / self.total_stream_steps,
+                        training_episode_cost=training_cost,
+                        ppo_episode_cost=self.reward_scale * training_cost + self.constraint_penalty_sum + failure_penalty,
+                        episode_stream_steps=self.stream_steps,
+                        expected_stream_steps=self.total_stream_steps)
+        # Natural task completion is terminal; SB3 must not bootstrap past it.
+        return self._obs(), float(reward), self._done, False, info

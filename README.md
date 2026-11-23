@@ -6,7 +6,8 @@ controllers for trajectory tracking on a UR7e, following Kunapuli et al.,
 "Leveling the Playing Field" (arXiv 2506.17832).
 
 Every controller runs through the same environment, plant, references, command
-channel and metrics. That is what makes the comparison fair.
+channel and metrics. Differences in information, action authority, decision
+rates and training budgets are stated in the comparison protocol below.
 
 ## Start here (new team members)
 
@@ -16,11 +17,22 @@ python -m venv .venv
 .venv\Scripts\activate            # Windows PowerShell;  Linux/macOS: source .venv/bin/activate
 pip install -r requirements.txt
 git config core.hooksPath .githooks   # once per clone: runs the commit check before every commit
-pytest -q                            # 43 tests, about 1 min
+pytest -q
 ```
 
-PPO training also needs `pip install "stable-baselines3>=2.4"` (pulls in PyTorch, CPU is fine).
+PPO training also needs `pip install -r requirements-ppo.txt` (pulls in PyTorch, CPU is fine).
+Training writes live TensorBoard events to `out-dir/tensorboard`; see the
+[PPO protocol](docs/PPO_BENCHMARK.md#live-tensorboard-and-the-wsl-runtime) for the
+dashboard command and the WSL runner for hosts that block native Windows DLLs.
 Python 3.10+. Nothing here needs a GPU.
+
+For model visualization when Windows blocks native MuJoCo imports, run
+`python scripts/view_browser.py --open`. This serves the official MuJoCo Live
+browser engine and a self-contained benchmark model on localhost (port 8765).
+The first launch downloads official viewer assets, then caches them under
+`results/_tmp_browser_viewer/`. The model bundle stays local. This standalone
+viewer does not run the Python PPO controller; training still needs a working
+native MuJoCo runtime. Ctrl+C stops the local viewer server.
 
 **Current scope.** The lab arms run PolyScope 5.22, which has no direct torque control, so
 the comparison runs on the **velocity interface** (`UREnv(mode="velocity")`): every controller
@@ -37,6 +49,8 @@ ur7e_bench/
   env.py                      shared env, 1 kHz physics; modes torque / position / velocity
   randomization.py            single source of domain randomization (tuning AND RL use it)
   rl_env.py                   Gymnasium env for RL (velocity actions at 50 Hz, 10-step preview)
+  policy_interface.py         shared 90 observations and residual-action mapping
+  constraints.py              MPC bounds, nominal offset observer and PPO penalties
   metrics.py                  tracking metrics (norms stated) and the shared episode cost
   controllers/base.py         controller interface + gravity-free nominal dynamics
   controllers/classical.py    CTC, PID+FF (torque); VelocityPIDFeedforward (velocity)
@@ -69,22 +83,36 @@ randomized plants). Add `--only MPC NMPC` to re-tune a subset; results merge int
 Output names: `results/tuned_gains_velocity_dr[_wrist][_pose].json`, and matching
 `metrics_velocity*.csv` and `rmse_vs_speed_velocity*.png`.
 
-## The fairness rules (enforced in code)
+## Comparison protocol
 
 | Rule | How |
 |---|---|
 | Same interface | every controller outputs joint velocities through the same servo model |
-| Same information | same joint reference, same 10-step preview, same sensor noise; nominal model only, never the plant |
-| Same objective | `metrics.episode_cost`, with `--cost position` or `--cost pose` for everyone |
-| Same tuning budget and data | Optuna TPE, 30 trials x 3 seeds, the same 6 randomized plants per seed (`randomization.py`) |
+| Information available | same references/noise; nominal model only. PPO consumes future positions; MPC/NMPC also consume future velocities |
+| Scoring | shared `episode_cost`; PPO adds MPC constraint penalties. Pass the same `--constraint-penalty` to baseline tuning/evaluation for its augmented objective |
+| Training distribution | shared `randomization.py`; classical tuning uses six fixed conditions per seed, PPO draws fresh episodes. Budgets are reported separately |
 | Held-out testing | 4 plants from an unused seed, plus +2 kg payload outside the training range |
 
 Label every result with its interface, decision rate, task and cost.
+
+For PPO implementation, reward/termination details, checkpoint selection and
+reproducible run commands, see [PPO benchmark protocol](docs/PPO_BENCHMARK.md).
+The [PPO loss explanation](docs/PPO_LOSS.md) describes every reward and optimizer
+term and includes commands for replaying the trained checkpoint in the browser.
+Use `--task circle --constraint-penalty 1000` for the circle penalty experiment,
+and run `train_ppo.py --task circle --constraint-penalty 1000 --check-only` first.
+Matched baseline tuning uses `tune.py --mode velocity --task circle --dr 6
+--rate-hz 50 --constraint-penalty 1000`; evaluation uses the same task/rate/penalty
+and `--ppo-dir` pointing to the circle checkpoints.
+The classical action range is broader than PPO's +/-0.5 rad/s residual range;
+equal scoring and rate do not fully equalize this comparison. Historical gains
+must be retuned under the current shared failure protocol before adding PPO.
 
 ## Tasks
 
 | `--task` | What | Why |
 |---|---|---|
+| `circle` | 5 cm radius circle in world Y-Z, fixed orientation, two complete turns with smooth ramps | initial circle PPO experiment; shared IK and preview |
 | `figure8` | figure-8 in the x-z plane, tool orientation fixed | joint reference always within limits |
 | `wrist` | 10 cm sweep with the wrist near singular | at speed 1.0 the joint reference needs 1.7x the speed limit, so controllers must trade position, orientation and limits |
 
@@ -104,10 +132,16 @@ and to `MAKERS` in `scripts/evaluate_velocity.py`, and add the new file to `test
 
 Shared cost per step: ||p - p_ref||_2^2 + (L theta)^2 + small effort and smoothness terms,
 with L = 0 m (`--cost position`) or 0.1 m (`--cost pose`, 1 deg counts like 1.75 mm).
-**Which cost is the official one is still a team decision.** The RL reward in `rl_env.py`
-is still position-only.
+PPO retains the exact shared stream cost, including torque effort and changes
+across decisions, and now adds configurable large penalties for violating MPC's
+speed/nominal-acceleration command constraints **before servo clipping**. The
+default is -1000 per violating joint/constraint per 20 ms. Original benchmark
+cost and augmented PPO cost are reported separately; `--constraint-penalty 0`
+recovers completed returns of `-10000 * episode_cost`. All benchmark controllers
+share failure guards; failure padding prevents avoiding future penalties by
+ending an episode early. See the protocol for bounds, units and run commands.
 
-## Current results (simulation, velocity interface, Nov 20)
+## Historical results (simulation, velocity interface, Nov 20)
 
 Medians over 3 tuning seeds, held-out plants, speed 1.0x:
 

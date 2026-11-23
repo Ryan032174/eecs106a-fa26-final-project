@@ -3,7 +3,7 @@
 A controller is any object with:
     name: str
     rate_hz: float            decision rate (the env holds the command between decisions)
-    output: "torque" | "position"   must match the env mode
+    output: "torque" | "position" | "velocity"   must match the env mode
     reset(ref) -> None
     act(obs, ref) -> np.ndarray (6,)
 
@@ -16,10 +16,7 @@ Information rules (fairness):
 """
 from __future__ import annotations
 
-import mujoco
 import numpy as np
-
-from ..model import nominal_model
 
 
 class Controller:
@@ -40,6 +37,9 @@ class NominalDynamics:
     matching what must be sent through UR's direct_torque."""
 
     def __init__(self):
+        import mujoco
+        from ..model import nominal_model
+        self._mujoco = mujoco
         self.m = nominal_model(gravity=False)
         self.d = mujoco.MjData(self.m)
 
@@ -47,12 +47,12 @@ class NominalDynamics:
         self.d.qpos[:] = q
         self.d.qvel[:] = qd
         self.d.qacc[:] = qdd
-        mujoco.mj_inverse(self.m, self.d)
+        self._mujoco.mj_inverse(self.m, self.d)
         return self.d.qfrc_inverse.copy()
 
     def mass_matrix(self, q) -> np.ndarray:
         self.d.qpos[:] = q
-        mujoco.mj_forward(self.m, self.d)
+        self._mujoco.mj_forward(self.m, self.d)
         M = np.zeros((6, 6))
-        mujoco.mj_fullM(self.m, self.d, M)  # MuJoCo >= 4 signature
+        self._mujoco.mj_fullM(self.m, self.d, M)  # MuJoCo >= 4 signature
         return M
