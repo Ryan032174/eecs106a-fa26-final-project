@@ -417,3 +417,51 @@ def test_policy_controller_applies_training_normalization():
         t, q, qd = 0.0, ref.q[0], np.zeros(6)
     c.act(Obs, ref)
     assert np.allclose(seen[-1], -0.5, atol=1e-6)          # (raw - (raw + 1)) / sqrt(4)
+
+
+def test_model_matches_class_ur7e_kinematics():
+    """Our arm matches the course's UR7e kinematics (Lab 3 ur7e_flattened.urdf, base_link
+    frame, product of exponentials) to < 2 mm L2 and < 0.01 deg over random configurations,
+    after one constant tool-frame offset (Menagerie's wrist_3_link origin sits 99 mm behind
+    the class's flange frame; our TCP site is 151 mm in front of it)."""
+    from scipy.linalg import expm
+    q_pts = np.array([[0, 0, .1625], [0, 0, .1625], [.425, 0, .1625], [.817, .1333, .1625],
+                      [.817, .1333, .06285], [.817, .233, .06285]])
+    w = np.array([[0, 0, 1], [0, 1, 0], [0, 1, 0], [0, 1, 0], [0, 0, -1], [0, 1, 0.]])
+    g0 = np.eye(4)
+    g0[:3, :3] = [[-1, 0, 0], [0, 0, 1], [0, 1, 0]]
+    g0[:3, 3] = [.817, .233, .06285]
+
+    def hat(v):
+        return np.array([[0, -v[2], v[1]], [v[2], 0, -v[0]], [-v[1], v[0], 0]])
+
+    def class_fk(q):
+        g = np.eye(4)
+        for i in range(6):
+            X = np.zeros((4, 4))
+            X[:3, :3] = hat(w[i])
+            X[:3, 3] = -np.cross(w[i], q_pts[i])
+            g = g @ expm(X * q[i])
+        return g @ g0
+
+    m = build_model(NOMINAL)
+    d = mujoco.MjData(m)
+    base, tcp = m.body("base").id, m.site("tcp").id
+
+    def ours(q):
+        d.qpos[:] = q
+        mujoco.mj_kinematics(m, d)
+        Gb, G = np.eye(4), np.eye(4)
+        Gb[:3, :3], Gb[:3, 3] = d.xmat[base].reshape(3, 3), d.xpos[base]
+        G[:3, :3], G[:3, 3] = d.site_xmat[tcp].reshape(3, 3), d.site_xpos[tcp]
+        return np.linalg.inv(Gb) @ G
+
+    off = np.linalg.inv(class_fk(np.zeros(6))) @ ours(np.zeros(6))
+    assert abs(off[2, 3] - 0.15) < 0.005                     # TCP 15 cm beyond the flange
+    rng = np.random.default_rng(0)
+    for _ in range(100):
+        q = rng.uniform(-np.pi, np.pi, 6)
+        A, B = class_fk(q) @ off, ours(q)
+        assert np.linalg.norm(A[:3, 3] - B[:3, 3]) < 2e-3
+        E = A[:3, :3].T @ B[:3, :3]
+        assert np.degrees(np.arccos(np.clip((np.trace(E) - 1) / 2, -1, 1))) < 1e-2

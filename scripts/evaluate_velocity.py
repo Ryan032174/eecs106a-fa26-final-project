@@ -10,7 +10,10 @@ Reads results/tuned_gains_velocity_dr[_<task>].json (from
 Rows are labelled with interface and decision rate. A trained RL policy can be
 added later through controllers.learned.PolicyController.
 
-Usage:   python scripts/evaluate_velocity.py [--task figure8|wrist] [--cost position|pose]
+Usage:   python scripts/evaluate_velocity.py [--task figure8|wrist] [--cost position|pose] [--ppo SEED ...]
+         --ppo adds trained PPO policies (results/ppo_seed{SEED}.zip + _vecnorm.pkl), one per
+         training seed, evaluated exactly like the tuned controllers. The RL env currently
+         trains on figure8 with the position cost only, so --ppo is limited to that pair.
 Outputs: results/metrics_velocity[_<task>][_pose].csv, results/rmse_vs_speed_velocity[_<task>][_pose].png
          (no task suffix for figure8). Top row: position L2 RMSE; bottom row: orientation
          RMS angle error. Shaded speeds: the joint reference exceeds the speed limit.
@@ -46,7 +49,7 @@ HELDOUT_SEED = 9999          # never used by tune.py (it uses 1000 + tuning seed
 SENSOR_NOISE = 1e-4
 MAKERS = {"VelPID+FF": VelocityPIDFeedforward, "MPC": VelocityMPC, "NMPC": TaskSpaceNMPC}
 
-COLORS = {"MPC": "#2a78d6", "VelPID+FF": "#eb6834", "NMPC": "#1baf7a"}
+COLORS = {"MPC": "#2a78d6", "VelPID+FF": "#eb6834", "NMPC": "#1baf7a", "PPO": "#8a4fd6"}
 INK, INK2, MUTED, GRID, AXIS, SURFACE = "#0b0b0b", "#52514e", "#898781", "#e1e0d9", "#c3c2b7", "#fcfcfb"
 
 
@@ -55,12 +58,25 @@ def main():
     ap.add_argument("--task", choices=sorted(TASKS), default="figure8")
     ap.add_argument("--cost", choices=("position", "pose"), default="position",
                     help="which tuning to evaluate (see tune.py --cost)")
+    ap.add_argument("--ppo", type=int, nargs="+", default=[], metavar="SEED",
+                    help="also evaluate results/ppo_seed{SEED}.zip (one entry per training seed)")
     args = ap.parse_args()
+    if args.ppo and (args.task, args.cost) != ("figure8", "position"):
+        raise SystemExit("--ppo: the RL env trains on figure8 with the position cost only")
     sfx = ("" if args.task == "figure8" else "_" + args.task) + ("" if args.cost == "position" else "_" + args.cost)
     tuned = json.loads((ROOT / "results" / f"tuned_gains_velocity_dr{sfx}.json").read_text())
     if (tuned.get("task", "figure8"), tuned.get("cost", "position")) != (args.task, args.cost):
         raise SystemExit(f"gains file was tuned on {tuned.get('task', 'figure8')}/{tuned.get('cost', 'position')}, "
                          f"not {args.task}/{args.cost}")
+    policies = {}
+    if args.ppo:
+        from ur7e_bench.controllers.learned import load_ppo
+        policies = {sd: load_ppo(sd) for sd in args.ppo}
+        tuned["controllers"]["PPO"] = [{"seed": sd, "best_params": {}} for sd in args.ppo]
+
+    def make(name, run):
+        return policies[run["seed"]] if name == "PPO" else MAKERS[name](**run["best_params"])
+
     rng = np.random.default_rng(HELDOUT_SEED)
     scenarios = {
         "held-out randomized plants": [sample_plant(rng) for _ in range(HELDOUT_PLANTS)],
@@ -78,13 +94,13 @@ def main():
                     vals = []
                     for i, plant in enumerate(plants):
                         env = UREnv(plant=plant, mode="velocity", sensor_noise_std=SENSOR_NOISE, seed=i)
-                        r = env.run(MAKERS[name](**run["best_params"]), refs[s])
+                        r = env.run(make(name, run), refs[s])
                         m = tracking_metrics(r)
                         vals.append((m["ee_rmse_mm"], m["ori_rms_deg"]))
                         rows.append({"scenario": scen, "controller": name, "tuning_seed": run["seed"],
                                      "plant_index": i, "mode": r.mode, "rate_hz": r.rate_hz,
                                      "speed": s, **m})
-                    per_seed.append(np.mean(vals, axis=0))   # mean over plants for this tuning seed
+                    per_seed.append(np.mean(vals, axis=0))   # mean over plants for this tuning (or training) seed
                 series[(scen, name, s)] = np.array(per_seed)   # (seeds, 2): [mm, deg]
             print(scen, name, "pos mm", [f"{np.median(series[(scen, name, s)][:, 0]):.2f}" for s in SPEEDS],
                   "ori deg", [f"{np.median(series[(scen, name, s)][:, 1]):.2f}" for s in SPEEDS], flush=True)
