@@ -37,6 +37,7 @@ sys.path.insert(0, str(ROOT))
 from ur7e_bench.controllers.classical import VelocityPIDFeedforward  # noqa: E402
 from ur7e_bench.controllers.mpc import VelocityMPC  # noqa: E402
 from ur7e_bench.controllers.nmpc import TaskSpaceNMPC  # noqa: E402
+from ur7e_bench.controllers.pid_gravity import VelocityPIDGravity  # noqa: E402
 from ur7e_bench.env import UREnv  # noqa: E402
 from ur7e_bench.metrics import tracking_metrics  # noqa: E402
 from ur7e_bench.model import PlantParams  # noqa: E402
@@ -47,9 +48,9 @@ SPEEDS = (0.25, 0.5, 0.75, 1.0)
 HELDOUT_PLANTS = 4
 HELDOUT_SEED = 9999          # never used by tune.py (it uses 1000 + tuning seed)
 SENSOR_NOISE = 1e-4
-MAKERS = {"VelPID+FF": VelocityPIDFeedforward, "MPC": VelocityMPC, "NMPC": TaskSpaceNMPC}
+MAKERS = {"VelPID+FF": VelocityPIDFeedforward, "PID+g": VelocityPIDGravity, "MPC": VelocityMPC, "NMPC": TaskSpaceNMPC}
 
-COLORS = {"MPC": "#2a78d6", "VelPID+FF": "#eb6834", "NMPC": "#1baf7a", "PPO": "#8a4fd6"}
+COLORS = {"MPC": "#2a78d6", "VelPID+FF": "#eb6834", "NMPC": "#1baf7a", "PPO": "#8a4fd6", "PID+g": "#c2338a"}
 INK, INK2, MUTED, GRID, AXIS, SURFACE = "#0b0b0b", "#52514e", "#898781", "#e1e0d9", "#c3c2b7", "#fcfcfb"
 
 

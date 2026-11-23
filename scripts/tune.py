@@ -32,6 +32,7 @@ from ur7e_bench.controllers.classical import (  # noqa: E402
 )
 from ur7e_bench.controllers.mpc import VelocityMPC  # noqa: E402
 from ur7e_bench.controllers.nmpc import TaskSpaceNMPC  # noqa: E402
+from ur7e_bench.controllers.pid_gravity import TorquePIDGravity, VelocityPIDGravity  # noqa: E402
 from ur7e_bench.env import UREnv  # noqa: E402
 from ur7e_bench.metrics import episode_cost  # noqa: E402
 from ur7e_bench.model import PlantParams  # noqa: E402
@@ -50,11 +51,23 @@ SPACES = {
             wn=tr.suggest_float("wn", 5, 150, log=True),
             zeta=tr.suggest_float("zeta", 0.4, 3.0),
             ki_frac=tr.suggest_float("ki_frac", 0.0, 2.0)),
+        "PID+g": lambda tr: TorquePIDGravity(
+            wn=tr.suggest_float("wn", 5, 150, log=True),
+            zeta=tr.suggest_float("zeta", 0.4, 3.0),
+            ki_frac=tr.suggest_float("ki_frac", 0.0, 2.0),
+            i_limit_frac=tr.suggest_float("i_limit_frac", 0.02, 0.5, log=True)),
     },
     "velocity": {
         "VelPID+FF": lambda tr: VelocityPIDFeedforward(
             kp=tr.suggest_float("kp", 1.0, 100.0, log=True),
             ki=tr.suggest_float("ki", 0.0, 2000.0)),
+        # Same kp/ki ranges as VelPID+FF, plus Lab 7's derivative term and the
+        # integral clamp. Runs at the hardware rate (125 Hz), see pid_gravity.py.
+        "PID+g": lambda tr: VelocityPIDGravity(
+            kp=tr.suggest_float("kp", 1.0, 100.0, log=True),
+            ki=tr.suggest_float("ki", 0.0, 2000.0),
+            kd=tr.suggest_float("kd", 0.0, 3.0),
+            i_limit=tr.suggest_float("i_limit", 0.01, 1.0, log=True)),
         "MPC": lambda tr: VelocityMPC(
             w_v=tr.suggest_float("w_v", 1e-7, 1e-1, log=True),
             w_du=tr.suggest_float("w_du", 1e-6, 1e-1, log=True),
