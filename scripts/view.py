@@ -112,8 +112,9 @@ def main():
         raise SystemExit("PPO is trained on the velocity interface only")
     ctrl = make_controller(args.controller, args.task, args.cost, args.tuning_seed, args.ppo_seed, args.mode)
     env, r = simulate(ctrl, args.task, args.speed, args.payload, mode=args.mode)
-    if r.stop_reason:
-        print(f"episode ended early at t = {r.t[-1]:.2f} s: {r.stop_reason} (a protective stop on the robot)")
+    if r.failed:
+        print(f"episode ended early at t = {r.t[-1]:.2f} s: {r.failure_reason} (shared failure rule; "
+              f"joint_speed_limit = the robot's protective stop)")
     m = tracking_metrics(r)
     print(f"{args.controller} on {args.task} at {args.speed}x, payload +{args.payload} kg: "
           f"position RMSE (L2) {m['ee_rmse_mm']:.2f} mm, peak {m['ee_peak_mm']:.2f} mm, "

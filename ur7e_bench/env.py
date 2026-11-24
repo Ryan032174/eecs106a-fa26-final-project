@@ -39,6 +39,9 @@ from .model import (
     NOMINAL, PHYSICS_DT, TORQUE_LIMITS, PlantParams, build_model, nominal_model,
 )
 from .references import Reference
+from .metrics import MAX_STREAM_COST, stream_cost
+from .constraints import (SERVO_ACC_LIMIT, SERVO_BANDWIDTH, VELOCITY_CMD_LIMIT,
+                          VelocityConstraintMonitor)
 
 STREAM_HZ = 500  # UR direct_torque / RTDE rate
 SUBSTEPS = int(round(1.0 / (STREAM_HZ * PHYSICS_DT)))
@@ -54,10 +57,8 @@ INNER_KD = np.array([100.0, 100.0, 100.0, 25.0, 25.0, 25.0])
 # /joint_states at 500 Hz): std 1.3-1.8e-5 rad per joint. Used by tuning, evaluation and RL.
 MEASURED_JOINT_NOISE_STD = 1.5e-5
 
-SERVO_BANDWIDTH = 50.0      # wv [rad/s], first-order velocity-loop bandwidth
 SERVO_DELAY_STEPS = 2       # transport delay in 2 ms stream steps (4 ms)
-SERVO_ACC_LIMIT = 40.0      # [rad/s^2] per joint
-VELOCITY_CMD_LIMIT = np.pi  # UR5e/UR7e joint speed limit, 180 deg/s
+UNSAFE_JOINT_ERR = 0.5      # shared tracking-error guard, radians
 # Torque mode: the robot's safety system protective-stops when a joint exceeds its speed
 # limit (velocity commands are clipped instead). PLACEHOLDER: the rated 180 deg/s; the
 # lab's safety configuration may set a lower limit (open question for staff).
@@ -76,7 +77,7 @@ class Rollout:
     t: np.ndarray
     q: np.ndarray
     qd: np.ndarray
-    tau: np.ndarray          # applied torque excl. gravity comp (velocity mode: servo torque)
+    tau: np.ndarray          # pre-clipping command/servo torque, nominal gravity removed
     tcp: np.ndarray          # TCP position
     q_ref: np.ndarray
     tcp_ref: np.ndarray
@@ -88,8 +89,13 @@ class Rollout:
     reference: str = ""
     tcp_R: np.ndarray | None = None      # (n, 3, 3) TCP orientation
     tcp_R_ref: np.ndarray | None = None  # (3, 3) target orientation, if the reference has one
-    n_expected: int = 0                  # stream steps the full episode would have had
-    stop_reason: str = ""                # "" (completed), "speed limit" (protective stop), "diverged"
+    expected_stream_steps: int = 0
+    failed: bool = False
+    failure_reason: str = ""
+    # One constraint report per decision, weighted by its actual held duration.
+    constraint_speed: np.ndarray | None = None
+    constraint_acceleration: np.ndarray | None = None
+    decision_stream_steps: np.ndarray | None = None
 
 
 class UREnv:
@@ -163,27 +169,82 @@ class UREnv:
             mujoco.mj_step(self.model, self.data)
         return tau_ctrl, sat
 
-    def run(self, controller, ref: Reference, perturb=None) -> Rollout:
-        """Run one episode of `ref`. `perturb(env, t)` may apply disturbances."""
+    def sample_cost(self, ref, tau, previous_tau=None, ori_lever_m=0.0) -> float:
+        """Score the just-completed stream sample using the logged torque convention."""
+        i = ref.index(self.data.time)
+        return float(stream_cost(
+            self.data.site_xpos[self._tcp], ref.p[i], tau, previous_tau,
+            tcp_R=self.data.site_xmat[self._tcp].reshape(3, 3), tcp_R_ref=ref.R,
+            ori_lever_m=ori_lever_m,
+        ))
+
+    def check_failure(self, ref, cost, tracking_guard=True, joint_ref=None) -> str:
+        """Identical failure policy for learned and classical controllers.
+
+        joint_ref: the joint reference the controller is actually tracking, for the joint
+        tracking-error guard (default ref). It differs from ref only for controllers that
+        track a re-planned feasible joint reference of the same task-space path
+        (controllers.factory.FeasibleReference); the cost always uses ref."""
+        if not (np.all(np.isfinite(self.data.qpos)) and np.all(np.isfinite(self.data.qvel))
+                and np.isfinite(cost)):
+            return "nonfinite_state_or_cost"
+        if self.mode == "torque" and np.any(np.abs(self.data.qvel) > PROTECTIVE_STOP_SPEED):
+            return "joint_speed_limit"           # the robot's protective stop (torque interface)
+        if not tracking_guard:
+            return ""
+        i = ref.index(self.data.time)
+        jr = ref if joint_ref is None else joint_ref
+        if np.max(np.abs(jr.q[jr.index(self.data.time)] - self.data.qpos)) > UNSAFE_JOINT_ERR:
+            return "joint_tracking_error"
+        if cost >= MAX_STREAM_COST:
+            return "stream_cost_limit"
+        return ""
+
+    def run(self, controller, ref: Reference, perturb=None, *, ori_lever_m=0.0,
+            tracking_guard=True) -> Rollout:
+        """Run `ref`; perturb(env, t) may apply disturbances.
+
+        tracking_guard=False is for calibration signals without a tracking
+        reference, never for benchmark tuning, validation or evaluation.
+        Nonfinite states and invalid commands are always failures.
+        """
         import time as _time
 
         obs = self.reset(ref.q[0])
         controller.reset(ref)
+        joint_ref = getattr(controller, "tracked_reference", None)
         n = int(round(ref.duration * STREAM_HZ))
         every = max(1, int(round(STREAM_HZ / controller.rate_hz)))
         log = {k: [] for k in ("t", "q", "qd", "tau", "tcp", "q_ref", "tcp_ref", "sat", "tcp_R")}
         compute = []
         command = None
-        stop_reason = ""
+        previous_tau = None
+        failure_reason = ""
+        constraint_monitor = None if self.mode != "velocity" else VelocityConstraintMonitor(
+            rate_hz=controller.rate_hz, dist_gain=getattr(controller, "dist_gain", 0.2),
+            bandwidth=getattr(controller, "wv", SERVO_BANDWIDTH),
+            speed_limit=getattr(controller, "vel_limit", VELOCITY_CMD_LIMIT),
+            acceleration_limit=getattr(controller, "acc_limit", SERVO_ACC_LIMIT),
+        )
+        speed_violations, acceleration_violations, decision_steps = [], [], []
         for k in range(n):
             t = k / STREAM_HZ
             if k % every == 0:
                 t0 = _time.perf_counter()
                 command = np.asarray(controller.act(obs, ref), dtype=float)
                 compute.append(_time.perf_counter() - t0)
+                if command.shape != (6,) or not np.all(np.isfinite(command)):
+                    failure_reason = "invalid_command"
+                    break
+                if self.mode == "velocity":
+                    report = constraint_monitor.check(command, obs.qd, offset=getattr(controller, "delta", None))
+                    speed_violations.append(report.speed)
+                    acceleration_violations.append(report.acceleration)
+                decision_steps.append(0)
             if perturb is not None:
                 perturb(self, t)
             tau_ctrl, sat = self._stream_step(command)
+            decision_steps[-1] += 1
             obs = self._obs()
             i = ref.index(self.data.time)
             log["t"].append(self.data.time)
@@ -195,18 +256,23 @@ class UREnv:
             log["tcp_ref"].append(ref.p[i])
             log["tcp_R"].append(self.data.site_xmat[self._tcp].reshape(3, 3).copy())
             log["sat"].append(sat)
-            if not np.all(np.isfinite(self.data.qpos)):
-                stop_reason = "diverged"
-                break
-            if self.mode == "torque" and np.any(np.abs(self.data.qvel) > PROTECTIVE_STOP_SPEED):
-                stop_reason = "speed limit"
+            cost = self.sample_cost(ref, tau_ctrl, previous_tau, ori_lever_m)
+            previous_tau = tau_ctrl.copy()
+            failure_reason = self.check_failure(ref, cost, tracking_guard, joint_ref)
+            if failure_reason:
                 break
         a = {k: np.array(v) for k, v in log.items()}
+        for key, shape in {"q": (6,), "qd": (6,), "tau": (6,), "tcp": (3,),
+                           "q_ref": (6,), "tcp_ref": (3,), "tcp_R": (3, 3)}.items():
+            a[key] = a[key].reshape((-1, *shape))
         return Rollout(
             t=a["t"], q=a["q"], qd=a["qd"], tau=a["tau"], tcp=a["tcp"],
             q_ref=a["q_ref"], tcp_ref=a["tcp_ref"], compute_s=np.array(compute),
             saturated=a["sat"], controller=getattr(controller, "name", type(controller).__name__),
             mode=self.mode, rate_hz=controller.rate_hz, reference=ref.name,
             tcp_R=a["tcp_R"], tcp_R_ref=getattr(ref, "R", None),
-            n_expected=n, stop_reason=stop_reason,
+            expected_stream_steps=n, failed=bool(failure_reason), failure_reason=failure_reason,
+            constraint_speed=np.asarray(speed_violations, dtype=bool).reshape(-1, 6) if self.mode == "velocity" else None,
+            constraint_acceleration=np.asarray(acceleration_violations, dtype=bool).reshape(-1, 6) if self.mode == "velocity" else None,
+            decision_stream_steps=np.asarray(decision_steps, dtype=int),
         )

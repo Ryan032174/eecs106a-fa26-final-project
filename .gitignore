@@ -6,13 +6,19 @@ ros2/build/
 ros2/install/
 ros2/log/
 .pytest_cache/
+pytest-cache-files-*/
 *.pyc
 .venv/
+.venv-wsl/
 results/ppo_*
 *.zip
 *.tgz
 *.tar.gz
 *.pdf
+*.pkl
+*.pt
+*.pth
+*.ckpt
 
 # Editors / OS
 .vscode/
@@ -23,3 +29,5 @@ desktop.ini
 .ipynb_checkpoints/
 results/logs/
 results/*.partial.json
+team.bundle
+*.bundle

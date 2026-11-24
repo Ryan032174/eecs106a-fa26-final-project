@@ -16,8 +16,9 @@ as the UR7e model.
 
 Placeholders that must be measured or confirmed (see README):
 * GRIPPER_MASS_KG - Robotiq Hand-E (seen on the lab arm, Nov 23): 1.07 kg incl.
-  coupling per Robotiq's manual. The wrist-camera mount above it is NOT included
-  (mass unknown); its centre of mass is an estimate.
+  coupling per Robotiq's manual; the wrist-camera mount above it is NOT included (mass unknown).
+* Hand-E housing inertia and contact geometry are supplied approximations;
+  confirm the mounting and TCP on the lab arm.
 * residual friction values in PlantParams - after UR's default friction
   compensation; to be identified on the real arm.
 * ARMATURE - Menagerie's value (0.1 kg m^2), origin undocumented.
@@ -30,12 +31,16 @@ import uuid
 import dataclasses
 import pathlib
 import xml.etree.ElementTree as ET
+from typing import TYPE_CHECKING
 
-import mujoco
 import numpy as np
+
+if TYPE_CHECKING:
+    import mujoco
 
 MODEL_DIR = pathlib.Path(__file__).resolve().parent.parent / "models" / "ur5e"
 SOURCE_XML = MODEL_DIR / "ur5e_menagerie.xml"
+GRIPPER_DIR = MODEL_DIR.parent / "robotiq_hande"
 
 JOINT_NAMES = (
     "shoulder_pan_joint",
@@ -51,9 +56,11 @@ TORQUE_LIMITS = np.array([150.0, 150.0, 150.0, 28.0, 28.0, 28.0])
 # UR5e/UR7e max joint speed is 180 deg/s on all joints.
 VELOCITY_LIMITS = np.full(6, np.pi)
 
+# Gripper: the supplied Hand-E model (models/robotiq_hande: geometry, housing and finger
+# inertias; its bodies sum to HANDE_SOURCE_MASS_KG) scaled to Robotiq's 1.07 kg incl. coupling.
 GRIPPER_MASS_KG = 1.07  # Robotiq Hand-E incl. coupling (Robotiq manual, sec. 6.2); camera mount not included
-GRIPPER_COM_OFFSET_M = 0.07  # along the tool z-axis from the flange (estimate).
-TCP_OFFSET_M = 0.14  # flange -> fingertips; the course's Lab 5 code uses GRIPPER_LENGTH = 0.14 m
+HANDE_SOURCE_MASS_KG = 1.0  # total mass of the bodies in models/robotiq_hande/hande.xml
+TCP_OFFSET_M = 0.135  # flange -> fingertips, the supplied model's tcp site (Lab 5 code uses 0.14 m)
 ARMATURE = 0.1
 
 PHYSICS_DT = 0.001  # 1 kHz integration; controllers run at <= 500 Hz.
@@ -82,9 +89,42 @@ NOMINAL = PlantParams(
 )  # what model-based controllers know
 
 
+def _mount_gripper(root: ET.Element, tool: ET.Element, mass_kg: float) -> None:
+    """Mount the supplied Hand-E rigidly open for six-axis tracking.
+
+    Keep finger bodies/inertias and geometry, but omit sliding joints and their
+    coupling/actuation. The untouched standalone source retains those features.
+    Namespace its assets/defaults to avoid the arm's visual/collision classes.
+    """
+    gripper = ET.parse(GRIPPER_DIR / "hande.xml").getroot()
+    for element in gripper.iter():
+        for attr in ("name", "class", "childclass", "mesh", "material"):
+            if attr in element.attrib and not (element.tag == "site" and attr == "name"):
+                element.set(attr, "hande_" + element.get(attr))
+    for mesh in gripper.findall("./asset/mesh"):
+        mesh.set("file", "robotiq_hande/assets/" + mesh.get("file"))
+    root.find("asset").extend(gripper.find("asset"))
+    root.find("default").extend(gripper.find("default"))
+    housing = gripper.find("./worldbody/body")
+    for body in housing.iter("body"):
+        for joint in list(body.findall("joint")):
+            body.remove(joint)
+        inertial = body.find("inertial")
+        scale = mass_kg / HANDE_SOURCE_MASS_KG
+        inertial.set("mass", str(float(inertial.get("mass")) * scale))
+        inertia = np.fromstring(inertial.get("diaginertia"), sep=" ") * scale
+        inertial.set("diaginertia", " ".join(map(str, inertia)))
+    housing.find("site[@name='tcp']").set("size", "0.01")
+    tool.append(housing)
+
+
 def _build_xml(p: PlantParams) -> str:
     tree = ET.parse(SOURCE_XML)
     root = tree.getroot()
+    # Resolve both components beneath models/, keeping exported paths portable.
+    root.find("compiler").set("meshdir", "..")
+    for mesh in root.findall("./asset/mesh"):
+        mesh.set("file", "ur5e/assets/" + mesh.get("file"))
 
     # Integration settings.
     option = root.find("option")
@@ -109,23 +149,13 @@ def _build_xml(p: PlantParams) -> str:
             di = np.array([float(v) for v in inert.get("diaginertia").split()])
             inert.set("diaginertia", " ".join(str(v) for v in di * p.link_mass_scale))
 
-    # Gripper (+ optional unmodeled payload) as a rigid body on the flange.
+    # Hand-E (+ optional unmodeled payload) mounted in the flange frame.
     wrist3 = root.find(".//body[@name='wrist_3_link']")
     site = wrist3.find("site[@name='attachment_site']")
     tool = ET.SubElement(
         wrist3, "body", name="tool", pos=site.get("pos"), quat=site.get("quat")
     )
-    mg = p.gripper_mass_kg
-    r, h = 0.04, 0.12  # cylinder approximation of the gripper
-    ixx = mg * (3 * r * r + h * h) / 12
-    izz = mg * r * r / 2
-    ET.SubElement(
-        tool,
-        "inertial",
-        mass=str(mg),
-        pos=f"0 0 {GRIPPER_COM_OFFSET_M}",
-        diaginertia=f"{ixx} {ixx} {izz}",
-    )
+    _mount_gripper(root, tool, p.gripper_mass_kg)
     if p.extra_payload_kg > 0:
         payload = ET.SubElement(tool, "body", name="payload", pos=f"0 0 {TCP_OFFSET_M}")
         mp = p.extra_payload_kg
@@ -133,7 +163,6 @@ def _build_xml(p: PlantParams) -> str:
             payload, "inertial", mass=str(mp), pos="0 0 0",
             diaginertia=f"{1e-3*mp} {1e-3*mp} {1e-3*mp}",
         )
-    ET.SubElement(tool, "site", name="tcp", pos=f"0 0 {TCP_OFFSET_M}", size="0.01")
 
     # Replace position servos with torque motors (ctrl = applied joint torque).
     actuator = root.find("actuator")
@@ -155,9 +184,10 @@ def _build_xml(p: PlantParams) -> str:
 
 def build_model(p: PlantParams | None = None) -> mujoco.MjModel:
     """Compile a model. Meshes are resolved relative to models/ur5e/."""
+    import mujoco  # XML export/model inspection can work without native bindings.
     p = p or PlantParams()
     xml = _build_xml(p)
-    # Write next to the meshes so meshdir="assets" resolves. One file per process
+    # Write in models/ur5e so meshdir=".." resolves. One file per process
     # and call: a shared file let parallel runs read each other's (or a half-written)
     # model. Removed right after compiling.
     path = MODEL_DIR / f"_generated_{os.getpid()}_{uuid.uuid4().hex[:8]}.xml"

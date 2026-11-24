@@ -6,7 +6,8 @@ controllers for trajectory tracking on a UR7e, following Kunapuli et al.,
 "Leveling the Playing Field" (arXiv 2506.17832).
 
 Every controller runs through the same environment, plant, references, command
-channel and metrics. That is what makes the comparison fair.
+channel and metrics. Differences in information, action authority, decision
+rates and training budgets are stated in the comparison protocol below.
 
 ## Start here (new team members)
 
@@ -16,11 +17,22 @@ python -m venv .venv
 .venv\Scripts\activate            # Windows PowerShell;  Linux/macOS: source .venv/bin/activate
 pip install -r requirements.txt
 git config core.hooksPath .githooks   # once per clone: runs the commit check before every commit
-pytest -q                            # 65 tests, about 2-3 min
+pytest -q                            # about 3-4 min
 ```
 
-PPO training also needs `pip install "stable-baselines3>=2.4"` (pulls in PyTorch, CPU is fine).
+PPO training also needs `pip install -r requirements-ppo.txt` (pulls in PyTorch, CPU is fine).
+Training writes live TensorBoard events to `out-dir/tensorboard`; see the
+[PPO protocol](docs/PPO_BENCHMARK.md#live-tensorboard-and-the-wsl-runtime) for the
+dashboard command and the WSL runner for hosts that block native Windows DLLs.
 Python 3.10+. Nothing here needs a GPU.
+
+For model visualization when Windows blocks native MuJoCo imports, run
+`python scripts/view_browser.py --open`. This serves the official MuJoCo Live
+browser engine and a self-contained benchmark model on localhost (port 8765).
+The first launch downloads official viewer assets, then caches them under
+`results/_tmp_browser_viewer/`. The model bundle stays local. This standalone
+viewer does not run the Python PPO controller; training still needs a working
+native MuJoCo runtime. Ctrl+C stops the local viewer server.
 
 **Current scope.** Two comparisons, each with every controller on the same interface:
 
@@ -35,12 +47,15 @@ Python 3.10+. Nothing here needs a GPU.
 
 ```
 models/ur5e/                  UR5e meshes + Menagerie source XML (BSD-3, see LICENSE)
+models/robotiq_hande/         supplied Hand-E MJCF + STL meshes (BSD-2, see LICENSE)
 ur7e_bench/
   model.py                    nominal and plant models (gripper, payload, friction)
   references.py               tasks: figure8 and wrist (hard) -> IK -> q, qd, qdd (+ shared preview)
   env.py                      shared env, 1 kHz physics; modes torque / position / velocity
   randomization.py            single source of domain randomization (tuning AND RL use it)
   rl_env.py                   Gymnasium env for RL (velocity actions at 50 Hz, 10-step preview)
+  policy_interface.py         shared 90 observations and residual-action mapping
+  constraints.py              MPC bounds, nominal offset observer and PPO penalties
   metrics.py                  tracking metrics (norms stated) and the shared episode cost
   controllers/base.py         controller interface + gravity-free nominal dynamics
   controllers/classical.py    CTC, PID+FF (torque); VelocityPIDFeedforward (velocity)
@@ -75,7 +90,7 @@ tests/                        test_core.py (behaviour), test_files.py (every fil
 One command regenerates everything in `results/` (tuned gains, metrics CSVs, plots):
 
 ```bash
-python scripts/reproduce.py --jobs 4      # all 6 tuning jobs (to convergence), then all evaluations (overnight)
+python scripts/reproduce.py --jobs 7      # 6 tuning jobs + PPO training (3 seeds), then all evaluations (overnight)
 python scripts/reproduce.py --only torque # only the torque-interface jobs (or: --only velocity, --only wrist)
 python scripts/reproduce.py --eval-only   # keep the tuned gains, redo metrics and plots (~15 min)
 python scripts/reproduce.py --dry-run     # list the individual commands
@@ -118,14 +133,15 @@ code does), never commands more than 1 rad/s, aborts to zero if the joint leaves
 +-0.5 rad or joint states stop for 0.1 s, and always switches back to
 `scaled_joint_trajectory_controller`.
 
-## The fairness rules (enforced in code)
+## Comparison protocol
 
 | Rule | How |
 |---|---|
 | Same interface | per comparison, every controller outputs joint velocities through the same servo model, or joint torques through the same direct_torque model |
 | Same safety limits | velocity commands are clipped at the speed limit; in torque mode a joint over its speed limit is a protective stop, charged in the cost for every step not completed |
-| Same information | same joint reference, same 10-step preview, same sensor noise; nominal model only, never the plant |
-| Same objective | `metrics.episode_cost`, with `--cost position` or `--cost pose` for everyone |
+| Same information | same joint reference, same sensor noise, nominal model only, never the plant. Preview: PPO gets 10 future joint positions; MPC/NMPC also use future velocities (a known difference) |
+| Same objective | PPO's objective for everyone: `metrics.ppo_episode_cost` = shared stream cost (`stream-cost-v1`, `--cost position` or `pose`) + failure surrogate + MPC-constraint penalty (weight 1000 for every controller, decided Nov 24); see docs/PPO_BENCHMARK.md |
+| Same failure rule | joint error > 0.5 rad from the tracked joint reference, a sample cost >= 0.05, a non-finite state, or (torque) a joint over its speed limit ends the episode for every controller; a failed episode scores infinity in the benchmark |
 | Tuned as well as possible | Optuna TPE, 3 seeds, each run until converged (<1% gain over 30 trials, 40-200 trials); per-joint PID gains; every MPC/NMPC picks its rate among those whose solve fits the step (velocity: MPC 50/100/250 Hz, NMPC 50/100 Hz; torque: 50/100 Hz); search ranges widened wherever an optimum hit a non-physical bound; convergence curves in `results/convergence_*.png` |
 | Same data | the same 6 randomized plants per seed (`randomization.py`) |
 | Properly applied baselines | joint-space controllers also run on a feasible re-planned reference (`... (feasible ref)`), scored against the original task |
@@ -133,10 +149,24 @@ code does), never commands more than 1 rad/s, aborts to zero if the joint leaves
 
 Label every result with its interface, decision rate, task and cost.
 
+For PPO implementation, reward/termination details, checkpoint selection and
+reproducible run commands, see [PPO benchmark protocol](docs/PPO_BENCHMARK.md).
+The [PPO loss explanation](docs/PPO_LOSS.md) describes every reward and optimizer
+term and includes commands for replaying the trained checkpoint in the browser.
+Use `--task circle --constraint-penalty 1000` for the circle penalty experiment,
+and run `train_ppo.py --task circle --constraint-penalty 1000 --check-only` first.
+Matched baseline tuning uses `tune.py --mode velocity --task circle --dr 6
+--rate-hz 50 --constraint-penalty 1000`; evaluation uses the same task/rate/penalty
+and `--ppo-dir` pointing to the circle checkpoints.
+The classical action range is broader than PPO's +/-0.5 rad/s residual range;
+equal scoring and rate do not fully equalize this comparison. Historical gains
+must be retuned under the current shared failure protocol before adding PPO.
+
 ## Tasks
 
 | `--task` | What | Why |
 |---|---|---|
+| `circle` | 5 cm radius circle in world Y-Z, fixed orientation, two complete turns with smooth ramps | initial circle PPO experiment; shared IK and preview |
 | `figure8` | figure-8 in the x-z plane, tool orientation fixed | joint reference always within limits |
 | `wrist` | 10 cm sweep with the wrist near singular | at speed 1.0 the joint reference needs 1.7x the speed limit, so controllers must trade position, orientation and limits |
 
@@ -158,8 +188,14 @@ in `scripts/tune.py` and to `CLASSES`/`NAMES` (or `TORQUE_CLASSES`/`TORQUE_NAMES
 
 Shared cost per step: ||p - p_ref||_2^2 + (L theta)^2 + small effort and smoothness terms,
 with L = 0 m (`--cost position`) or 0.1 m (`--cost pose`, 1 deg counts like 1.75 mm).
-**Which cost is the official one is still a team decision.** The RL reward in `rl_env.py`
-is still position-only.
+PPO retains the exact shared stream cost, including torque effort and changes
+across decisions, and now adds configurable large penalties for violating MPC's
+speed/nominal-acceleration command constraints **before servo clipping**. The
+default is -1000 per violating joint/constraint per 20 ms. Original benchmark
+cost and augmented PPO cost are reported separately; `--constraint-penalty 0`
+recovers completed returns of `-10000 * episode_cost`. All benchmark controllers
+share failure guards; failure padding prevents avoiding future penalties by
+ending an episode early. See the protocol for bounds, units and run commands.
 
 ## Current results (simulation, velocity interface, Nov 23, tuned to convergence)
 
@@ -192,8 +228,8 @@ the tool position, orientation = RMS angle error:
 |---|---|---|---|
 | kinematics | `model.py` | Menagerie UR5e | **checked**: within 1.7 mm / 0.0 deg of the course's UR7e model, and within 1.3 mm / 0.16 deg of the lab arm's reported poses (Nov 23) |
 | joint sensor noise | `env.MEASURED_JOINT_NOISE_STD` | 1.5e-5 rad | **measured** on the lab arm (Nov 23, 62 s at rest) |
-| gripper | `model.py` | Robotiq Hand-E, 1.07 kg | **seen** on the arm; mass from Robotiq's manual; camera mount mass not included; CoM 7 cm estimated |
-| TCP offset | `model.py` | 14 cm | from the course's Lab 5 code (`GRIPPER_LENGTH`) |
+| gripper | `model.py`, `models/robotiq_hande/` | Robotiq Hand-E model (housing + fixed-open fingers), scaled to 1.07 kg | **seen** on the arm; mass from Robotiq's manual; housing inertia approximate; camera mount mass not included |
+| TCP offset | `model.py` | 13.5 cm | fingertip site of the supplied Hand-E model (Lab 5 code uses 14 cm) |
 | velocity servo: bandwidth, delay, accel limit | `env.py` | 50 rad/s, 4 ms, 40 rad/s^2 | **placeholder** until step tests (`hw_step_test.py`) |
 | command path | `env.py` | 500 Hz, pi rad/s cap | **to change**: course code streams at ~100 Hz and caps 1 rad/s |
 | residual friction | `model.PlantParams` | 0.5/0.1 Nm s/rad, 1.0/0.2 Nm | placeholder |
@@ -229,16 +265,31 @@ PolyScope 5.23+ (version on the pendant still to be checked).
 | 3 | Decision rate per controller in torque mode | PID+FF and CTC 500 Hz; MPC/NMPC tuned among 50/100 Hz (250 Hz solves too slowly) |
 | 4 | RL action space in torque mode: raw torques or a correction on the shared inverse-dynamics feedforward | correction proposed |
 | 5 | Owners: NMPC (Ryan also owns integration), the MJX/Brax GPU port, the second RL method | open |
+| 6 | MPC-constraint penalty in every controller's tuning objective | decided Nov 24: weight 1000 for all (same as PPO) |
+| 7 | Gripper model | decided Nov 24: supplied Hand-E model scaled to Robotiq's 1.07 kg, TCP 0.135 m |
 
 ### Known gaps (engineering)
 
 * The simulator streams commands at 500 Hz with a pi rad/s cap; the course path is about 100 Hz from Python with a 1 rad/s cap.
 * The velocity-servo model (50 rad/s, 4 ms, 40 rad/s^2) is a placeholder until step tests.
-* PPO was trained with the old noise and TCP: retrain, then evaluate with `evaluate_velocity.py --ppo`.
-* The RL environment trains only the figure-8 with the position cost, in velocity mode; no torque-mode RL env yet.
-* The full re-tune with the final search spaces (`reproduce.py --jobs 4`) has not been run in one go yet; numbers below are from the Nov 23 run.
+* All results in this README predate the Nov 24 merge (Hand-E model, shared failure rule, constraint penalty in every objective): re-run `reproduce.py --jobs 7`, which also trains PPO (3 seeds) and evaluates it with the classical controllers.
+* The constraint penalty (1000 per violated joint limit per 20 ms) dominates the tracking cost by orders of magnitude, so tuning first removes violations, then tracks. PID controllers can only do that with softer gains; MPC enforces the limits by construction. Whether every controller (and PPO) should get the same command limiter instead is open (team).
+* PPO trains on the velocity interface only (circle, figure-8 or wrist; position or pose cost); no torque-mode RL env yet.
 * Units of `/joint_states` effort are unverified (probably motor current).
 * `hw_record.py` and `hw_step_test.py` have not yet run on the real ROS setup: start with `--dry-run`.
+
+The benchmark mounts the supplied Robotiq Hand-E at `attachment_site`, with
+its fingers fixed open. Housing and finger inertias (1 kg in the supplied file) are scaled to
+Robotiq's 1.07 kg; gripper mass randomization scales all three bodies and their inertias. The tracking interface
+remains six arm joints and six torque motors. The standalone articulated
+`models/robotiq_hande/hande.xml` and inspection `scene.xml` are preserved unchanged,
+including the finger actuator and coupling. The supplied upstream README describes
+additional example scripts that are not included here. The browser viewer bundles
+both arm and gripper meshes and licenses.
+
+Adding the Hand-E replaces the old cylinder inertia and 15 cm TCP estimate.
+Retune controllers and retrain/re-evaluate policies for this model; historical
+results and checkpoints were produced with the earlier tool approximation.
 
 ## Rules for committing
 

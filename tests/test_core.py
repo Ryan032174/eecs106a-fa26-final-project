@@ -36,6 +36,30 @@ def test_model_has_torque_motors_with_ur_limits():
     assert m.actuator_biastype.max() == 0  # no position servo bias
 
 
+def test_hande_mount_preserves_arm_interface_and_scales_all_tool_inertias():
+    from ur7e_bench.model import GRIPPER_MASS_KG, PlantParams, TCP_OFFSET_M
+
+    nominal = build_model(NOMINAL)
+    loaded = build_model(PlantParams(gripper_mass_kg=1.4, extra_payload_kg=2.0))
+    assert nominal.nq == nominal.nv == nominal.nu == 6
+    bodies = [nominal.body(name).id for name in
+              ("hande_hande", "hande_hande_left_finger", "hande_hande_right_finger")]
+    assert abs(nominal.body_mass[bodies].sum() - GRIPPER_MASS_KG) < 1e-10    # 1.07 kg (Robotiq)
+    r = 1.4 / GRIPPER_MASS_KG
+    np.testing.assert_allclose(loaded.body_mass[bodies], nominal.body_mass[bodies] * r)
+    np.testing.assert_allclose(loaded.body_inertia[bodies], nominal.body_inertia[bodies] * r)
+    np.testing.assert_allclose(nominal.site("tcp").pos, [0, 0, TCP_OFFSET_M])
+    np.testing.assert_allclose(loaded.body("payload").pos, [0, 0, TCP_OFFSET_M])
+    assert loaded.body("payload").mass[0] == 2.0
+    data = mujoco.MjData(nominal)
+    data.qpos[:] = HOME_Q
+    mujoco.mj_forward(nominal, data)
+    flange = nominal.site("attachment_site").id
+    housing = nominal.body("hande_hande").id
+    np.testing.assert_allclose(data.xpos[housing], data.site_xpos[flange], atol=1e-12)
+    np.testing.assert_allclose(data.xmat[housing], data.site_xmat[flange], atol=1e-12)
+
+
 def test_gravity_compensation_holds_pose_with_zero_command():
     # Like UR direct_torque: zero command + robot's gravity comp = arm holds still.
     env = UREnv(plant=NOMINAL, mode="torque")
@@ -104,9 +128,9 @@ def test_rl_env_passes_gymnasium_checker_and_zero_action_is_feedforward():
     obs, _ = env.reset(seed=0)
     done = False
     while not done:
-        obs, r, term, trunc, _ = env.step(np.zeros(6))
+        obs, r, term, trunc, info = env.step(np.zeros(6))
         done = term or trunc
-    assert not term  # pure feedforward never trips the safety stop
+    assert term and not trunc and not info["failed"]
 
 
 def test_policy_adapter_runs_in_shared_harness():
@@ -245,7 +269,9 @@ def _servo_response(sid, cmd, joint):
     ref = figure_eight(speed=0.25)
     ref = dataclasses.replace(ref, t=np.arange(nr) * REF_DT, q=np.repeat(ref.q[:1], nr, 0),
                               qd=np.zeros((nr, 6)), qdd=np.zeros((nr, 6)), p=np.repeat(ref.p[:1], nr, 0))
-    r = UREnv(plant=NOMINAL, mode="velocity").run(Player(), ref)
+    # System-identification steps intentionally leave this synthetic static
+    # reference. Only benchmark tracking episodes use its tracking-error guard.
+    r = UREnv(plant=NOMINAL, mode="velocity").run(Player(), ref, tracking_guard=False)
     assert len(r.qd) >= n - 1                   # the whole plan was played
     m = min(len(r.qd), n)
     return cmd[:m, joint], r.qd[:m, joint]
@@ -327,7 +353,7 @@ def test_wrist_task_is_hard_but_kinematically_consistent():
     """The hard task holds pose exactly in IK, starts and ends at rest, stays near the
     wrist singularity, and its joint reference exceeds the speed limit only at high speed."""
     slow, fast = wrist_sweep(speed=0.25), wrist_sweep(speed=1.0)
-    assert set(TASKS) == {"figure8", "wrist"}
+    assert set(TASKS) == {"circle", "figure8", "wrist"}
     assert slow.limit_ratio < 1.0 < fast.limit_ratio
     m = build_model(NOMINAL)
     d = mujoco.MjData(m)
@@ -386,18 +412,20 @@ def test_rl_unsafe_ending_never_pays():
     """An unsafe ending must cost more than finishing the episode at the worst
     per-step reward, or PPO learns to end episodes early (seen in the first run)."""
     from ur7e_bench import rl_env
+    from ur7e_bench.metrics import MAX_STREAM_COST
     env = rl_env.URTrackingEnv(seed=0)
     env.reset(seed=0)
-    done, steps = False, 0
+    done, steps, total_reward = False, 0, 0.0
     while not done:
-        _, r, term, trunc, _ = env.step(np.ones(6))      # full-scale action: drifts until unsafe
+        _, r, term, trunc, info = env.step(np.ones(6))  # full-scale action: drifts until unsafe
+        total_reward += r
         steps += 1
         done = term or trunc
     assert term, "expected the constant full action to become unsafe"
-    left = env.n_steps - steps
-    assert left > 0
-    # the final reward is at least as bad as staying at the worst per-step reward to the end
-    assert r <= -rl_env.MAX_STEP_COST * (left + 1)
+    assert info["failed"] and env.stream_steps < env.total_stream_steps
+    assert info["episode_cost"] == np.inf
+    assert total_reward < -env.reward_scale * MAX_STREAM_COST
+    assert np.isclose(total_reward, -info["ppo_episode_cost"])
 
 
 def test_policy_controller_applies_training_normalization():
@@ -428,7 +456,7 @@ def test_model_matches_class_ur7e_kinematics():
     """Our arm matches the course's UR7e kinematics (Lab 3 ur7e_flattened.urdf, base_link
     frame, product of exponentials) to < 2 mm L2 and < 0.01 deg over random configurations,
     after one constant tool-frame offset (Menagerie's wrist_3_link origin sits 99 mm behind
-    the class's flange frame; our TCP site is TCP_OFFSET_M in front of it)."""
+    the class's flange frame; our TCP site is TCP_OFFSET_M in front of it: the Hand-E fingertips)"""
     from scipy.linalg import expm
     q_pts = np.array([[0, 0, .1625], [0, 0, .1625], [.425, 0, .1625], [.817, .1333, .1625],
                       [.817, .1333, .06285], [.817, .233, .06285]])
@@ -625,24 +653,32 @@ def test_torque_mpc_and_nmpc_track_and_respect_the_speed_limit():
     for name in ("MPC", "NMPC"):
         c = make_controller(name, {"rate_hz": 100, "w_v": 1e-3, "w_a": 1e-6, "dist_gain": 0.3}, mode="torque")
         r = UREnv(mode="torque", seed=0).run(c, fig8)
-        assert r.stop_reason == "" and c.fail_count == 0
+        assert not r.failed and c.fail_count == 0
         assert tracking_metrics(r)["ee_rmse_mm"] < 2.0
     wrist = wrist_sweep(speed=1.0)
     mpc = make_controller("MPC", {"rate_hz": 100, "w_v": 1e-3, "w_a": 1e-6, "dist_gain": 0.3}, mode="torque")
-    assert UREnv(mode="torque", seed=0).run(mpc, wrist).stop_reason == ""
+    assert not UREnv(mode="torque", seed=0).run(mpc, wrist).failed
     ctc = make_controller("CTC", {"wn": 40.0, "zeta": 1.0}, mode="torque")
-    assert UREnv(mode="torque", seed=0).run(ctc, wrist).stop_reason == "speed limit"
+    r = UREnv(mode="torque", seed=0).run(ctc, wrist)
+    assert r.failed and r.failure_reason in ("joint_speed_limit", "joint_tracking_error", "stream_cost_limit")
 
 
-def test_early_stop_is_charged_for_the_missing_steps():
+def test_protective_stop_fails_the_episode_and_costs_more_than_finishing():
+    """Torque mode: a joint over its speed limit is a protective stop (a failure under the shared
+    rule); its finite tuning objective is worse than any completed episode's."""
     from ur7e_bench.controllers.factory import make_controller
-    from ur7e_bench.metrics import UNSAFE_STEP_COST, episode_cost
+    from ur7e_bench.metrics import MAX_STREAM_COST, episode_cost, ppo_episode_cost, training_episode_cost
+    env = UREnv(mode="torque", seed=0)
+    env.data.qvel[:] = 0.0
+    env.data.qvel[5] = 4.0                                   # above PROTECTIVE_STOP_SPEED (pi)
+    ref = wrist_sweep(speed=1.0)
+    assert env.check_failure(ref, 0.0) == "joint_speed_limit"
     ctc = make_controller("CTC", {"wn": 40.0, "zeta": 1.0}, mode="torque")
-    r = UREnv(mode="torque", seed=0).run(ctc, wrist_sweep(speed=1.0))
-    assert len(r.t) < r.n_expected
-    missing = (r.n_expected - len(r.t)) / r.n_expected
-    assert episode_cost(r) >= missing * UNSAFE_STEP_COST
-
+    r = UREnv(mode="torque", seed=0).run(ctc, ref)
+    assert r.failed and len(r.t) < r.expected_stream_steps
+    assert episode_cost(r) == np.inf
+    assert training_episode_cost(r) >= MAX_STREAM_COST          # every completed episode is below this
+    assert np.isfinite(ppo_episode_cost(r, 1000.0))
 
 def test_factory_torque_names():
     from ur7e_bench.controllers.factory import FeasibleReference, TORQUE_NAMES, make_controller

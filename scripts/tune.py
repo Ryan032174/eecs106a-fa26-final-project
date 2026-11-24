@@ -1,6 +1,12 @@
 """Tune controllers with Optuna on the shared episode cost.
 
-Same objective the RL reward uses (metrics.episode_cost). With --dr N, every
+Objective: exactly the PPO objective, metrics.ppo_episode_cost - the shared benchmark
+cost (stream-cost-v1, times metrics.PPO_REWARD_SCALE), failures charged through the
+same finite surrogate, plus the MPC speed/acceleration constraint penalty
+(--constraint-penalty, default constraints.DEFAULT_CONSTRAINT_PENALTY, the value PPO
+trains with; the team decided Nov 24 that every controller pays it). On the torque
+interface there are no velocity-command constraints, so only the failure terms apply.
+With --dr N, every
 trial is scored on N (plant, speed) conditions drawn from the SAME training
 distribution the RL policy trains on (ur7e_bench/randomization.py), seeded per
 tuning seed. Several independent tuning seeds give the classical side a
@@ -41,7 +47,9 @@ import optuna
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
 from ur7e_bench.controllers.factory import FEASIBLE, make_controller  # noqa: E402
 from ur7e_bench.env import UREnv, MEASURED_JOINT_NOISE_STD  # noqa: E402
-from ur7e_bench.metrics import episode_cost  # noqa: E402
+from ur7e_bench.constraints import CONSTRAINT_PROTOCOL, DEFAULT_CONSTRAINT_PENALTY  # noqa: E402
+from ur7e_bench.env import MAX_STREAM_COST, UNSAFE_JOINT_ERR  # noqa: E402
+from ur7e_bench.metrics import COST_PROTOCOL, episode_cost, ppo_episode_cost  # noqa: E402
 from ur7e_bench.model import PlantParams  # noqa: E402
 from ur7e_bench.randomization import training_conditions  # noqa: E402
 from ur7e_bench.references import TASKS  # noqa: E402
@@ -178,6 +186,8 @@ def main():
                     help="figure8 (default) or wrist (hard: sweep near the wrist singularity)")
     ap.add_argument("--cost", choices=("position", "pose"), default="position",
                     help="position (default) or pose (adds orientation error, 0.1 m lever)")
+    ap.add_argument("--constraint-penalty", type=float, default=DEFAULT_CONSTRAINT_PENALTY,
+                    help="MPC-constraint penalty weight; must match PPO training (default: the shared value)")
     ap.add_argument("--out")
     args = ap.parse_args()
 
@@ -203,13 +213,18 @@ def main():
     protocol = (f"fixed {args.trials} trials" if args.trials else
                 f"converged: min {args.min_trials}, max {args.max_trials}, patience {args.patience}, tol {args.tol}")
     results = {"task": args.task, "cost": args.cost, "mode": args.mode, "dr_conditions": args.dr, "protocol": protocol,
-               "sensor_noise_std": SENSOR_NOISE, "controllers": {}}
+               "sensor_noise_std": SENSOR_NOISE, "objective": "ppo_episode_cost",
+               "cost_protocol": COST_PROTOCOL, "constraint_protocol": CONSTRAINT_PROTOCOL,
+               "constraint_penalty_weight": args.constraint_penalty,
+               "failure_policy": {"joint_error_rad": UNSAFE_JOINT_ERR, "max_stream_cost": MAX_STREAM_COST},
+               "controllers": {}}
     if not args.dr:
         results["train_speeds"] = FIXED_PLANT_SPEEDS
     # Progress is saved after every controller to <out>.partial.json, and a rerun with the
     # same settings resumes from it (long runs survive interruptions).
     partial = out.with_name(out.stem + ".partial.json")
-    keys = ("task", "cost", "mode", "dr_conditions", "protocol", "sensor_noise_std")
+    keys = ("task", "cost", "mode", "dr_conditions", "protocol", "sensor_noise_std", "cost_protocol",
+            "constraint_penalty_weight")
     if partial.exists():
         prev = json.loads(partial.read_text())
         if all(prev.get(k) == results[k] for k in keys):
@@ -238,11 +253,16 @@ def main():
 
             def objective(trial):
                 nonlocal steps
-                costs = []
-                for env, (_, speed) in zip(envs, conds):
-                    r = env.run(build(trial), ref(speed))
+                costs, base, failures = [], [], 0
+                for i, (env, (_, speed)) in enumerate(zip(envs, conds)):
+                    env.rng = np.random.default_rng(i)   # same sensor-noise draw for every trial
+                    r = env.run(build(trial), ref(speed), ori_lever_m=lever)
                     steps += len(r.t)
-                    costs.append(episode_cost(r, ori_lever_m=lever))
+                    failures += int(r.failed)
+                    base.append(episode_cost(r, ori_lever_m=lever))
+                    costs.append(ppo_episode_cost(r, args.constraint_penalty, ori_lever_m=lever))
+                trial.set_user_attr("failed_episodes", failures)
+                trial.set_user_attr("base_cost", float(np.mean(base)) if not failures else None)
                 return float(np.mean(costs))
 
             def run_study(space, enqueue=None):
@@ -272,6 +292,8 @@ def main():
             curve += [t.value for t in study.trials]
             runs.append({
                 "seed": seed, "best_params": {**study.best_params, **extra}, "best_cost": study.best_value,
+                "best_failed_episodes": study.best_trial.user_attrs["failed_episodes"],
+                "best_base_cost": study.best_trial.user_attrs["base_cost"],
                 "trials": len(curve),
                 "stage1_trials": len(stage1.trials) if stage1 else 0,
                 "best_so_far": np.minimum.accumulate(curve).tolist(),
@@ -292,7 +314,7 @@ def main():
             print(f"{name} seed {seed}: cost {study.best_value:.3e} after {len(curve)} trials"
                   f"{f' ({len(stage1.trials)} shared-gain + {len(study.trials)} per-joint)' if stage1 else ''}, "
                   f"params {study.best_params} "
-                  f"({time.time() - t0:.0f} s)", flush=True)
+                  f"({time.time() - t0:.0f} s; best trial failed {study.best_trial.user_attrs['failed_episodes']}/{len(conds)} episodes)", flush=True)
         results["controllers"][name] = runs
         partial.write_text(json.dumps(results, indent=2))
 
@@ -301,7 +323,7 @@ def main():
         # Re-tuning a subset: keep the other controllers' results in the file.
         old = json.loads(out.read_text())
         defaults = {"task": "figure8", "cost": "position"}
-        for k in ("task", "cost", "mode", "dr_conditions", "protocol"):
+        for k in ("task", "cost", "mode", "dr_conditions", "protocol", "cost_protocol", "constraint_penalty_weight"):
             if old.get(k, defaults.get(k)) != results[k]:
                 raise SystemExit(f"{out} was made with {k}={old.get(k)}, not {results[k]}; use --out")
         old["controllers"].update(results["controllers"])

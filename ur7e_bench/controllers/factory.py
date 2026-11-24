@@ -67,8 +67,20 @@ class FeasibleReference(Controller):
         self.plan = planned_reference(ref, self.w_ori)
         self.inner.reset(self.plan)
 
+    @property
+    def tracked_reference(self):
+        """The joint reference actually tracked (UREnv's joint-error guard checks against it)."""
+        return getattr(self, "plan", None)
+
     def act(self, obs, ref):
         return self.inner.act(obs, self.plan)
+
+    def __getattr__(self, attr):
+        # Forward controller internals (dist_gain, delta, vel_limit, ...) that UREnv's
+        # constraint monitor reads from the controller.
+        if attr == "inner":
+            raise AttributeError(attr)
+        return getattr(self.inner, attr)
 
 
 def make_controller(name: str, params: dict, mode: str = "velocity") -> Controller:

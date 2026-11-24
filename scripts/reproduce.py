@@ -1,13 +1,13 @@
 """Regenerate every result in results/ from the code, with one command.
 
     python scripts/reproduce.py                 # tune everything to convergence, then evaluate (hours)
-    python scripts/reproduce.py --jobs 4        # run 4 of the 6 tuning jobs at a time
+    python scripts/reproduce.py --jobs 7        # all 6 tuning jobs and PPO training at once
     python scripts/reproduce.py --eval-only     # keep the tuned gains, redo evaluations and plots
     python scripts/reproduce.py --only torque   # only the jobs whose name contains "torque"
     python scripts/reproduce.py --dry-run       # print the commands only
 
-Tuning jobs are independent and safe to run in parallel (each process builds its
-own model file). Evaluations run after all tuning has finished. Every job's output
+Tuning jobs and PPO training are independent and safe to run in parallel (each process
+builds its own model file; PPO training uses 6 environment processes of its own). Evaluations run after all tuning has finished. Every job's output
 goes to results/logs/<name>.log; the script stops at the first failure.
 """
 from __future__ import annotations
@@ -20,6 +20,7 @@ import time
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 PY = [sys.executable, "-u"]
+PPO_STEPS = "3000000"     # per training seed
 
 TUNE = {
     "tune_velocity_figure8": ["scripts/tune.py", "--mode", "velocity", "--dr", "6", "--task", "figure8"],
@@ -30,9 +31,12 @@ TUNE = {
     "tune_torque_wrist": ["scripts/tune.py", "--mode", "torque", "--dr", "6", "--task", "wrist"],
     "tune_torque_wrist_pose": ["scripts/tune.py", "--mode", "torque", "--dr", "6", "--task", "wrist",
                                "--cost", "pose"],
+    # PPO on the same task, cost and objective (docs/PPO_BENCHMARK.md); 3 training seeds
+    "train_ppo_figure8": ["scripts/train_ppo.py", "--task", "figure8", "--cost", "position", "--steps", PPO_STEPS,
+                          "--envs", "6", "--seeds", "0", "1", "2", "--overwrite"],
 }
 EVAL = {
-    "eval_velocity_figure8": ["scripts/evaluate_velocity.py"],
+    "eval_velocity_figure8": ["scripts/evaluate_velocity.py", "--ppo", "0", "1", "2"],
     "eval_velocity_wrist": ["scripts/evaluate_velocity.py", "--task", "wrist"],
     "eval_velocity_wrist_pose": ["scripts/evaluate_velocity.py", "--task", "wrist", "--cost", "pose"],
     "eval_torque_figure8": ["scripts/evaluate_velocity.py", "--mode", "torque"],

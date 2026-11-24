@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from ..rl_env import ACTION_SCALE, CONTROL_HZ, build_obs
+from ..policy_interface import CONTROL_HZ, build_obs, clip_action, velocity_command
 from .base import Controller
 
 
@@ -23,8 +23,10 @@ class PolicyController(Controller):
         observations sees garbage."""
         self.policy = policy
         self.name = name
-        self.obs_mean = None if obs_mean is None else np.asarray(obs_mean, dtype=np.float32)
-        self.obs_std = None if obs_var is None else np.sqrt(np.asarray(obs_var, dtype=np.float32) + eps)
+        # VecNormalize computes in float64, then casts the result to float32.
+        # Rounding running statistics first changes inputs for low-noise joints.
+        self.obs_mean = None if obs_mean is None else np.asarray(obs_mean, dtype=np.float64)
+        self.obs_std = None if obs_var is None else np.sqrt(np.asarray(obs_var, dtype=np.float64) + eps)
         self.clip_obs = clip_obs
 
     def reset(self, ref):
@@ -35,23 +37,49 @@ class PolicyController(Controller):
         if self.obs_mean is not None:
             o = np.clip((o - self.obs_mean) / self.obs_std, -self.clip_obs, self.clip_obs).astype(np.float32)
         a, _ = self.policy.predict(o, deterministic=True)
-        a = np.clip(np.asarray(a, dtype=float), -1.0, 1.0)
+        a = clip_action(a)
         self.prev_action = a
-        _, qd_r, _ = ref.at(obs.t)
-        return qd_r + ACTION_SCALE * a
+        return velocity_command(a, obs.t, ref)
 
 
-def load_ppo(seed: int = 0, results_dir=None, name: str = "PPO") -> PolicyController:
+def load_ppo(seed: int = 0, results_dir=None, name: str = "PPO", *,
+             expected_task=None, expected_cost=None) -> PolicyController:
     """Load results/ppo_seed{seed}.zip and its VecNormalize statistics as a controller
     (needs stable-baselines3)."""
     import pathlib
     import pickle
+    import hashlib
+    import json
 
     from stable_baselines3 import PPO
+    from ..metrics import COST_PROTOCOL
 
     d = pathlib.Path(results_dir) if results_dir else pathlib.Path(__file__).resolve().parents[2] / "results"
-    model = PPO.load(d / f"ppo_seed{seed}.zip", device="cpu")
-    with open(d / f"ppo_seed{seed}_vecnorm.pkl", "rb") as f:
+    prefix = d / f"ppo_seed{seed}"
+    config = {}
+    pair_path = prefix.with_name(prefix.name + "_checkpoint.json")
+    if pair_path.exists():
+        pair = json.loads(pair_path.read_text(encoding="utf-8"))
+        config = pair["config"]
+        if config.get("cost_protocol") != COST_PROTOCOL:
+            raise ValueError("PPO checkpoint uses a different benchmark cost protocol")
+        for key, expected in (("task", expected_task), ("cost", expected_cost)):
+            if expected is not None and config[key] != expected:
+                raise ValueError(f"PPO checkpoint {key}={config[key]}, expected {expected}")
+        for path, key in ((prefix.with_suffix(".zip"), "policy_sha256"),
+                          (prefix.with_name(prefix.name + "_vecnorm.pkl"), "vecnorm_sha256")):
+            if hashlib.sha256(path.read_bytes()).hexdigest() != pair[key]:
+                raise ValueError(f"checkpoint/statistics pair checksum mismatch: {path}")
+    elif expected_task is not None or expected_cost is not None:
+        raise ValueError("PPO checkpoint has no benchmark manifest; retrain with the shared cost")
+    model = PPO.load(prefix.with_suffix(".zip"), device="cpu")
+    with open(prefix.with_name(prefix.name + "_vecnorm.pkl"), "rb") as f:
         vn = pickle.load(f)
-    return PolicyController(model, name=name, obs_mean=vn.obs_rms.mean, obs_var=vn.obs_rms.var,
-                            clip_obs=vn.clip_obs)
+    if model.observation_space.shape != (90,) or model.action_space.shape != (6,):
+        raise ValueError("checkpoint does not use the preserved 90-observation/6-action interface")
+    if not vn.norm_obs or vn.obs_rms.mean.shape != (90,):
+        raise ValueError("checkpoint requires matching 90-dimensional observation normalization")
+    controller = PolicyController(model, name=name, obs_mean=vn.obs_rms.mean, obs_var=vn.obs_rms.var,
+                                  clip_obs=vn.clip_obs, eps=vn.epsilon)
+    controller.benchmark_config = config
+    return controller

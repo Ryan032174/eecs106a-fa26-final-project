@@ -18,13 +18,14 @@ Usage:   python scripts/evaluate_velocity.py [--mode velocity|torque] [--task fi
 Outputs: results/metrics_<mode>[_<task>][_pose].csv, results/rmse_vs_speed_<mode>[_<task>][_pose].png
          (no task suffix for figure8). Torque mode: an episode the robot would protective-stop
          (joint over its speed limit) is not given an RMSE; the plot marks it with an x at the
-         top of the axis and the CSV records stop_reason. Top row: position L2 RMSE; bottom row: orientation
+         top of the axis and the CSV records failure_reason. Top row: position L2 RMSE; bottom row: orientation
          RMS angle error. Shaded speeds: the joint reference exceeds the speed limit.
 """
 from __future__ import annotations
 
 import argparse
 import csv
+import hashlib
 import json
 import pathlib
 import sys
@@ -39,7 +40,7 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 from ur7e_bench.controllers.factory import make_controller  # noqa: E402
 from ur7e_bench.env import UREnv, MEASURED_JOINT_NOISE_STD  # noqa: E402
-from ur7e_bench.metrics import tracking_metrics  # noqa: E402
+from ur7e_bench.metrics import COST_PROTOCOL, episode_cost, ppo_episode_cost, tracking_metrics  # noqa: E402
 from ur7e_bench.model import PlantParams  # noqa: E402
 from ur7e_bench.randomization import OOD_PAYLOAD_KG, sample_plant  # noqa: E402
 from ur7e_bench.references import TASKS  # noqa: E402
@@ -73,9 +74,11 @@ def main():
                     help="evaluate this gains file instead of the default; outputs get its name suffix")
     ap.add_argument("--ppo", type=int, nargs="+", default=[], metavar="SEED",
                     help="also evaluate results/ppo_seed{SEED}.zip (one entry per training seed)")
+    ap.add_argument("--ppo-dir", type=pathlib.Path, default=ROOT / "results",
+                    help="folder holding ppo_seed{SEED}.zip, _vecnorm.pkl and _checkpoint.json")
     args = ap.parse_args()
-    if args.ppo and (args.mode, args.task, args.cost) != ("velocity", "figure8", "position"):
-        raise SystemExit("--ppo: the RL env trains on velocity mode, figure8, position cost only")
+    if args.ppo and args.mode != "velocity":
+        raise SystemExit("--ppo: PPO acts on the velocity interface")
     sfx = ("" if args.task == "figure8" else "_" + args.task) + ("" if args.cost == "position" else "_" + args.cost)
     gains_path = ROOT / "results" / f"tuned_gains_{args.mode}_dr{sfx}.json"
     if args.gains:
@@ -85,10 +88,19 @@ def main():
     if (tuned.get("task", "figure8"), tuned.get("cost", "position")) != (args.task, args.cost):
         raise SystemExit(f"gains file was tuned on {tuned.get('task', 'figure8')}/{tuned.get('cost', 'position')}, "
                          f"not {args.task}/{args.cost}")
+    if tuned.get("cost_protocol") != COST_PROTOCOL:
+        raise SystemExit(f"{gains_path.name} was tuned before the shared cost protocol {COST_PROTOCOL}: re-tune")
+    weight = tuned["constraint_penalty_weight"]
+    lever = 0.1 if args.cost == "pose" else 0.0
     policies = {}
     if args.ppo:
         from ur7e_bench.controllers.learned import load_ppo
-        policies = {sd: load_ppo(sd) for sd in args.ppo}
+        policies = {sd: load_ppo(sd, args.ppo_dir, expected_task=args.task, expected_cost=args.cost)
+                    for sd in args.ppo}
+        for sd, pol in policies.items():
+            if pol.benchmark_config.get("constraint_penalty_weight", 0.0) != weight:
+                raise SystemExit(f"PPO seed {sd} was trained with a different constraint penalty than the "
+                                 f"classical tuning ({weight})")
         tuned["controllers"]["PPO"] = [{"seed": sd, "best_params": {}} for sd in args.ppo]
 
     def make(name, run):
@@ -111,16 +123,16 @@ def main():
                     vals = []
                     for i, plant in enumerate(plants):
                         env = UREnv(plant=plant, mode=args.mode, sensor_noise_std=SENSOR_NOISE, seed=i)
-                        r = env.run(make(name, run), refs[s])
+                        r = env.run(make(name, run), refs[s], ori_lever_m=lever)
                         m = tracking_metrics(r)
-                        stopped = bool(r.stop_reason)
-                        vals.append((np.nan, np.nan) if stopped else (m["ee_rmse_mm"], m["ori_rms_deg"]))
+                        vals.append((np.nan, np.nan) if r.failed else (m["ee_rmse_mm"], m["ori_rms_deg"]))
                         rows.append({"scenario": scen, "controller": name, "tuning_seed": run["seed"],
-                                     "plant_index": i, "mode": r.mode, "rate_hz": r.rate_hz,
-                                     "speed": s, "stop_reason": r.stop_reason, **m})
-                    per_seed.append(np.mean(vals, axis=0))   # NaN if any plant stopped   # mean over plants for this tuning (or training) seed
+                                     "plant_index": i, "mode": r.mode, "rate_hz": r.rate_hz, "speed": s,
+                                     "episode_cost": episode_cost(r, ori_lever_m=lever),
+                                     "ppo_episode_cost": ppo_episode_cost(r, weight, ori_lever_m=lever), **m})
+                    per_seed.append(np.mean(vals, axis=0))   # mean over plants; NaN if any episode failed
                 series[(scen, name, s)] = np.array(per_seed)   # (seeds, 2): [mm, deg]
-            fmt = lambda a: "STOP" if np.isnan(a).any() else f"{np.median(a):.2f}"  # noqa: E731
+            fmt = lambda a: "FAIL" if np.isnan(a).any() else f"{np.median(a):.2f}"  # noqa: E731
             print(scen, name, "pos mm", [fmt(series[(scen, name, s)][:, 0]) for s in SPEEDS],
                   "ori deg", [fmt(series[(scen, name, s)][:, 1]) for s in SPEEDS], flush=True)
 
@@ -129,6 +141,19 @@ def main():
         w = csv.DictWriter(f, fieldnames=list(rows[0].keys()))
         w.writeheader()
         w.writerows(rows)
+    failures = {}
+    for row in rows:
+        if row["failed"]:
+            key = (row["controller"], row["failure_reason"])
+            failures[key] = failures.get(key, 0) + 1
+    print("failed episodes (controller, reason): count =", failures or "none", flush=True)
+    meta = dict(mode=args.mode, task=args.task, cost=args.cost, cost_protocol=COST_PROTOCOL,
+                constraint_penalty_weight=weight, gains_file=gains_path.name,
+                gains_sha256=hashlib.sha256(gains_path.read_bytes()).hexdigest(), ppo_seeds=args.ppo,
+                heldout_seed=HELDOUT_SEED, heldout_plants=HELDOUT_PLANTS, speeds=SPEEDS,
+                sensor_noise_std=SENSOR_NOISE, ood_payload_kg=OOD_PAYLOAD_KG, episodes=len(rows),
+                failed_episodes=sum(r["failed"] for r in rows))
+    (out / f"evaluation_{args.mode}{sfx}.json").write_text(json.dumps(meta, indent=2))
 
     plt.rcParams.update({"font.size": 10, "axes.edgecolor": AXIS, "axes.labelcolor": INK2,
                          "xtick.color": MUTED, "ytick.color": MUTED, "text.color": INK})
@@ -172,10 +197,10 @@ def main():
                 ax.spines[sp].set_visible(False)
     axes[0, 0].legend(frameon=False, loc="upper left", fontsize=9, handlelength=3.5)
     note = "; shaded = joint reference exceeds the joint speed limit" if over else ""
-    if args.mode == "torque":
-        note += "; x at top = protective stop (joint over its speed limit)"
+    if any(r["failed"] for r in rows):
+        note += "; x at top = an episode failed (protective stop or shared failure guard)"
     fig.suptitle(f"Task {args.task}, {args.cost} cost, {INTERFACE[args.mode]}, all tuned on the same "
-                 f"randomized plants\nmarkers = median of {max(len(r) for r in tuned["controllers"].values())} tuning seeds, bars = min-max{note}", fontsize=9,
+                 f"randomized plants\nmarkers = median of {max(len(r) for r in tuned['controllers'].values())} tuning seeds, bars = min-max{note}", fontsize=9,
                  color=INK2, x=0.01, ha="left")
     fig.tight_layout()
     fig.savefig(out / f"rmse_vs_speed_{args.mode}{sfx}.png", dpi=150, facecolor=SURFACE)
