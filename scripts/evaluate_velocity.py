@@ -1,7 +1,7 @@
-"""Evaluate velocity-interface controllers tuned on randomized plants.
+"""Evaluate controllers tuned on randomized plants (velocity interface, or torque with --mode torque).
 
-Reads results/tuned_gains_velocity_dr[_<task>].json (from
-`python scripts/tune.py --mode velocity --dr 6 [--task wrist]`) and evaluates every tuning seed:
+Reads results/tuned_gains_<mode>_dr[_<task>][_pose].json (from
+`python scripts/tune.py --mode <mode> --dr 6 [--task wrist] [--cost pose]`) and evaluates every tuning seed:
 
 * held-out randomized plants: HELDOUT_PLANTS plants drawn from the training
   distribution with a seed never used for tuning, at every sweep speed;
@@ -10,12 +10,15 @@ Reads results/tuned_gains_velocity_dr[_<task>].json (from
 Rows are labelled with interface and decision rate. A trained RL policy can be
 added later through controllers.learned.PolicyController.
 
-Usage:   python scripts/evaluate_velocity.py [--task figure8|wrist] [--cost position|pose] [--ppo SEED ...]
+Usage:   python scripts/evaluate_velocity.py [--mode velocity|torque] [--task figure8|wrist]
+                                             [--cost position|pose] [--ppo SEED ...]
          --ppo adds trained PPO policies (results/ppo_seed{SEED}.zip + _vecnorm.pkl), one per
          training seed, evaluated exactly like the tuned controllers. The RL env currently
          trains on figure8 with the position cost only, so --ppo is limited to that pair.
-Outputs: results/metrics_velocity[_<task>][_pose].csv, results/rmse_vs_speed_velocity[_<task>][_pose].png
-         (no task suffix for figure8). Top row: position L2 RMSE; bottom row: orientation
+Outputs: results/metrics_<mode>[_<task>][_pose].csv, results/rmse_vs_speed_<mode>[_<task>][_pose].png
+         (no task suffix for figure8). Torque mode: an episode the robot would protective-stop
+         (joint over its speed limit) is not given an RMSE; the plot marks it with an x at the
+         top of the axis and the CSV records stop_reason. Top row: position L2 RMSE; bottom row: orientation
          RMS angle error. Shaded speeds: the joint reference exceeds the speed limit.
 """
 from __future__ import annotations
@@ -34,9 +37,7 @@ import numpy as np  # noqa: E402
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
-from ur7e_bench.controllers.classical import VelocityPIDFeedforward  # noqa: E402
-from ur7e_bench.controllers.mpc import VelocityMPC  # noqa: E402
-from ur7e_bench.controllers.nmpc import TaskSpaceNMPC  # noqa: E402
+from ur7e_bench.controllers.factory import make_controller  # noqa: E402
 from ur7e_bench.env import UREnv, MEASURED_JOINT_NOISE_STD  # noqa: E402
 from ur7e_bench.metrics import tracking_metrics  # noqa: E402
 from ur7e_bench.model import PlantParams  # noqa: E402
@@ -47,24 +48,34 @@ SPEEDS = (0.25, 0.5, 0.75, 1.0)
 HELDOUT_PLANTS = 4
 HELDOUT_SEED = 9999          # never used by tune.py (it uses 1000 + tuning seed)
 SENSOR_NOISE = MEASURED_JOINT_NOISE_STD   # measured on the lab arm (env.py)
-MAKERS = {"VelPID+FF": VelocityPIDFeedforward, "MPC": VelocityMPC, "NMPC": TaskSpaceNMPC}
 
-COLORS = {"MPC": "#2a78d6", "VelPID+FF": "#eb6834", "NMPC": "#1baf7a", "PPO": "#8a4fd6"}
+BASE_COLORS = {"MPC": "#2a78d6", "VelPID+FF": "#eb6834", "PID+FF": "#eb6834", "NMPC": "#1baf7a",
+               "CTC": "#eda100", "PPO": "#8a4fd6"}
+
+
+def color(name):
+    return BASE_COLORS[name.replace(" (feasible ref)", "")]
+
+
+INTERFACE = {"velocity": "velocity interface (PolyScope 5.22)",
+             "torque": "torque interface (direct_torque, PolyScope >= 5.23; simulation only)"}
+# feasible-reference variants share their base controller's colour, drawn dashed with hollow markers
 INK, INK2, MUTED, GRID, AXIS, SURFACE = "#0b0b0b", "#52514e", "#898781", "#e1e0d9", "#c3c2b7", "#fcfcfb"
 
 
 def main():
     ap = argparse.ArgumentParser()
+    ap.add_argument("--mode", choices=("velocity", "torque"), default="velocity")
     ap.add_argument("--task", choices=sorted(TASKS), default="figure8")
     ap.add_argument("--cost", choices=("position", "pose"), default="position",
                     help="which tuning to evaluate (see tune.py --cost)")
     ap.add_argument("--ppo", type=int, nargs="+", default=[], metavar="SEED",
                     help="also evaluate results/ppo_seed{SEED}.zip (one entry per training seed)")
     args = ap.parse_args()
-    if args.ppo and (args.task, args.cost) != ("figure8", "position"):
-        raise SystemExit("--ppo: the RL env trains on figure8 with the position cost only")
+    if args.ppo and (args.mode, args.task, args.cost) != ("velocity", "figure8", "position"):
+        raise SystemExit("--ppo: the RL env trains on velocity mode, figure8, position cost only")
     sfx = ("" if args.task == "figure8" else "_" + args.task) + ("" if args.cost == "position" else "_" + args.cost)
-    tuned = json.loads((ROOT / "results" / f"tuned_gains_velocity_dr{sfx}.json").read_text())
+    tuned = json.loads((ROOT / "results" / f"tuned_gains_{args.mode}_dr{sfx}.json").read_text())
     if (tuned.get("task", "figure8"), tuned.get("cost", "position")) != (args.task, args.cost):
         raise SystemExit(f"gains file was tuned on {tuned.get('task', 'figure8')}/{tuned.get('cost', 'position')}, "
                          f"not {args.task}/{args.cost}")
@@ -75,7 +86,7 @@ def main():
         tuned["controllers"]["PPO"] = [{"seed": sd, "best_params": {}} for sd in args.ppo]
 
     def make(name, run):
-        return policies[run["seed"]] if name == "PPO" else MAKERS[name](**run["best_params"])
+        return policies[run["seed"]] if name == "PPO" else make_controller(name, run["best_params"], mode=args.mode)
 
     rng = np.random.default_rng(HELDOUT_SEED)
     scenarios = {
@@ -93,20 +104,22 @@ def main():
                 for run in runs:
                     vals = []
                     for i, plant in enumerate(plants):
-                        env = UREnv(plant=plant, mode="velocity", sensor_noise_std=SENSOR_NOISE, seed=i)
+                        env = UREnv(plant=plant, mode=args.mode, sensor_noise_std=SENSOR_NOISE, seed=i)
                         r = env.run(make(name, run), refs[s])
                         m = tracking_metrics(r)
-                        vals.append((m["ee_rmse_mm"], m["ori_rms_deg"]))
+                        stopped = bool(r.stop_reason)
+                        vals.append((np.nan, np.nan) if stopped else (m["ee_rmse_mm"], m["ori_rms_deg"]))
                         rows.append({"scenario": scen, "controller": name, "tuning_seed": run["seed"],
                                      "plant_index": i, "mode": r.mode, "rate_hz": r.rate_hz,
-                                     "speed": s, **m})
-                    per_seed.append(np.mean(vals, axis=0))   # mean over plants for this tuning (or training) seed
+                                     "speed": s, "stop_reason": r.stop_reason, **m})
+                    per_seed.append(np.mean(vals, axis=0))   # NaN if any plant stopped   # mean over plants for this tuning (or training) seed
                 series[(scen, name, s)] = np.array(per_seed)   # (seeds, 2): [mm, deg]
-            print(scen, name, "pos mm", [f"{np.median(series[(scen, name, s)][:, 0]):.2f}" for s in SPEEDS],
-                  "ori deg", [f"{np.median(series[(scen, name, s)][:, 1]):.2f}" for s in SPEEDS], flush=True)
+            fmt = lambda a: "STOP" if np.isnan(a).any() else f"{np.median(a):.2f}"  # noqa: E731
+            print(scen, name, "pos mm", [fmt(series[(scen, name, s)][:, 0]) for s in SPEEDS],
+                  "ori deg", [fmt(series[(scen, name, s)][:, 1]) for s in SPEEDS], flush=True)
 
     out = ROOT / "results"
-    with open(out / f"metrics_velocity{sfx}.csv", "w", newline="") as f:
+    with open(out / f"metrics_{args.mode}{sfx}.csv", "w", newline="") as f:
         w = csv.DictWriter(f, fieldnames=list(rows[0].keys()))
         w.writeheader()
         w.writerows(rows)
@@ -125,10 +138,18 @@ def main():
                 ax.axvspan((lo + max(below)) / 2 if below else 0.15, 1.1, color=GRID, alpha=0.5, lw=0)
             for name in tuned["controllers"]:
                 v = np.array([series[(scen, name, s)][:, row] for s in SPEEDS])
-                med = np.median(v, axis=1)
-                ax.plot(SPEEDS, med, "-o", color=COLORS[name], lw=2, ms=8,
-                        markeredgecolor=SURFACE, markeredgewidth=2, label=name)
-                ax.vlines(SPEEDS, v.min(axis=1), v.max(axis=1), color=COLORS[name], lw=2)
+                stop = np.isnan(v).any(axis=1)             # a seed/plant was protective-stopped
+                med = np.where(stop, np.nan, np.median(v, axis=1))
+                c = color(name)
+                feas = name.endswith("(feasible ref)")
+                ax.plot(SPEEDS, med, "--o" if feas else "-o", color=c, lw=2, ms=8,
+                        markerfacecolor=SURFACE if feas else c,
+                        markeredgecolor=c if feas else SURFACE, markeredgewidth=2, label=name)
+                ok = ~stop
+                ax.vlines(np.array(SPEEDS)[ok], v[ok].min(axis=1), v[ok].max(axis=1), color=c, lw=2)
+                if stop.any():
+                    ax.plot(np.array(SPEEDS)[stop], np.full(stop.sum(), 0.97), "x", color=c, ms=9, mew=2,
+                            transform=ax.get_xaxis_transform(), clip_on=False)
             if row == 0:
                 ax.set_title(scen, color=INK, fontsize=10.5, loc="left")
             else:
@@ -143,14 +164,16 @@ def main():
             ax.grid(axis="y", color=GRID, lw=0.8)
             for sp in ("top", "right"):
                 ax.spines[sp].set_visible(False)
-    axes[0, 0].legend(frameon=False, loc="upper left", fontsize=9)
+    axes[0, 0].legend(frameon=False, loc="upper left", fontsize=9, handlelength=3.5)
     note = "; shaded = joint reference exceeds the joint speed limit" if over else ""
-    fig.suptitle(f"Task {args.task}, {args.cost} cost, velocity interface (PolyScope 5.22), all tuned on the same "
-                 f"randomized plants\nmarkers = median of 3 tuning seeds, bars = min-max{note}", fontsize=9,
+    if args.mode == "torque":
+        note += "; x at top = protective stop (joint over its speed limit)"
+    fig.suptitle(f"Task {args.task}, {args.cost} cost, {INTERFACE[args.mode]}, all tuned on the same "
+                 f"randomized plants\nmarkers = median of {max(len(r) for r in tuned["controllers"].values())} tuning seeds, bars = min-max{note}", fontsize=9,
                  color=INK2, x=0.01, ha="left")
     fig.tight_layout()
-    fig.savefig(out / f"rmse_vs_speed_velocity{sfx}.png", dpi=150, facecolor=SURFACE)
-    print(f"saved results/metrics_velocity{sfx}.csv and results/rmse_vs_speed_velocity{sfx}.png")
+    fig.savefig(out / f"rmse_vs_speed_{args.mode}{sfx}.png", dpi=150, facecolor=SURFACE)
+    print(f"saved results/metrics_{args.mode}{sfx}.csv and results/rmse_vs_speed_{args.mode}{sfx}.png")
 
 
 if __name__ == "__main__":

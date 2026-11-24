@@ -7,8 +7,10 @@ evaluate_velocity.py, then replays it in a MuJoCo window with the reference path
     python scripts/view.py                                   # MPC, figure-8, speed 1.0
     python scripts/view.py --controller NMPC --task wrist --cost pose --speed 1.0
     python scripts/view.py --controller VelPID+FF --payload 2.0  # unmodeled +2 kg
+    python scripts/view.py --controller "MPC (feasible ref)" --task wrist --cost pose
     python scripts/view.py --controller PPO --ppo-seed 0         # trained PPO policy
     python scripts/view.py --slowmo 4 --loop                     # 4x slower, repeat
+    python scripts/view.py --mode torque --controller CTC        # torque interface (simulation only)
 
 Errors are millimetres, so they are invisible at true scale: --magnify 50 draws the
 actual path 50x further from the reference than it really is (default 1 = true scale).
@@ -27,40 +29,37 @@ import numpy as np
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from ur7e_bench.controllers.classical import VelocityPIDFeedforward  # noqa: E402
-from ur7e_bench.controllers.mpc import VelocityMPC  # noqa: E402
-from ur7e_bench.controllers.nmpc import TaskSpaceNMPC  # noqa: E402
+from ur7e_bench.controllers.factory import NAMES, TORQUE_NAMES, make_controller as build_controller  # noqa: E402
 from ur7e_bench.env import MEASURED_JOINT_NOISE_STD, UREnv  # noqa: E402
 from ur7e_bench.metrics import tracking_metrics  # noqa: E402
 from ur7e_bench.model import PlantParams  # noqa: E402
 from ur7e_bench.references import TASKS  # noqa: E402
 
-MAKERS = {"VelPID+FF": VelocityPIDFeedforward, "MPC": VelocityMPC, "NMPC": TaskSpaceNMPC}
 REF_RGBA = np.array([0.1, 0.7, 0.3, 1.0], dtype=np.float32)
 ACT_RGBA = np.array([0.9, 0.2, 0.15, 1.0], dtype=np.float32)
 
 
-def gains_file(task: str, cost: str) -> pathlib.Path:
+def gains_file(task: str, cost: str, mode: str = "velocity") -> pathlib.Path:
     sfx = ("" if task == "figure8" else "_" + task) + ("" if cost == "position" else "_" + cost)
-    return ROOT / "results" / f"tuned_gains_velocity_dr{sfx}.json"
+    return ROOT / "results" / f"tuned_gains_{mode}_dr{sfx}.json"
 
 
-def make_controller(name: str, task: str, cost: str, seed_index: int, ppo_seed: int):
+def make_controller(name: str, task: str, cost: str, seed_index: int, ppo_seed: int, mode: str = "velocity"):
     if name == "PPO":
         from ur7e_bench.controllers.learned import load_ppo
         return load_ppo(ppo_seed)
-    path = gains_file(task, cost)
+    path = gains_file(task, cost, mode)
     if not path.exists():
-        raise SystemExit(f"{path.name} not found: run scripts/tune.py --mode velocity --dr 6 "
+        raise SystemExit(f"{path.name} not found: run scripts/tune.py --mode {mode} --dr 6 "
                          f"--task {task} --cost {cost} first")
     runs = json.loads(path.read_text())["controllers"][name]
     run = runs[min(seed_index, len(runs) - 1)]
-    return MAKERS[name](**run["best_params"])
+    return build_controller(name, run["best_params"], mode=mode)
 
 
-def simulate(controller, task: str, speed: float, payload: float, seed: int = 0):
+def simulate(controller, task: str, speed: float, payload: float, seed: int = 0, mode: str = "velocity"):
     ref = TASKS[task](speed=speed)
-    env = UREnv(plant=PlantParams(extra_payload_kg=payload), mode="velocity",
+    env = UREnv(plant=PlantParams(extra_payload_kg=payload), mode=mode,
                 sensor_noise_std=MEASURED_JOINT_NOISE_STD, seed=seed)
     return env, env.run(controller, ref)
 
@@ -94,7 +93,9 @@ def add_floor(scn, size=1.2):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("--controller", default="MPC", choices=sorted(MAKERS) + ["PPO"])
+    ap.add_argument("--mode", default="velocity", choices=("velocity", "torque"),
+                    help="interface (torque = direct_torque, simulation only)")
+    ap.add_argument("--controller", default="MPC", choices=sorted(set(NAMES + TORQUE_NAMES)) + ["PPO"])
     ap.add_argument("--task", default="figure8", choices=sorted(TASKS))
     ap.add_argument("--cost", default="position", choices=("position", "pose"),
                     help="which tuning's gains to use")
@@ -107,8 +108,12 @@ def main():
     ap.add_argument("--loop", action="store_true", help="replay until the window is closed")
     args = ap.parse_args()
 
-    ctrl = make_controller(args.controller, args.task, args.cost, args.tuning_seed, args.ppo_seed)
-    env, r = simulate(ctrl, args.task, args.speed, args.payload)
+    if args.controller == "PPO" and args.mode != "velocity":
+        raise SystemExit("PPO is trained on the velocity interface only")
+    ctrl = make_controller(args.controller, args.task, args.cost, args.tuning_seed, args.ppo_seed, args.mode)
+    env, r = simulate(ctrl, args.task, args.speed, args.payload, mode=args.mode)
+    if r.stop_reason:
+        print(f"episode ended early at t = {r.t[-1]:.2f} s: {r.stop_reason} (a protective stop on the robot)")
     m = tracking_metrics(r)
     print(f"{args.controller} on {args.task} at {args.speed}x, payload +{args.payload} kg: "
           f"position RMSE (L2) {m['ee_rmse_mm']:.2f} mm, peak {m['ee_peak_mm']:.2f} mm, "

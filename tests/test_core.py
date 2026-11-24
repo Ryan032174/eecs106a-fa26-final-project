@@ -563,3 +563,134 @@ def test_viewer_draws_paths_without_a_window():
     view.add_path(scn, segs, view.REF_RGBA)
     view.add_path(scn, segs, view.ACT_RGBA)                  # overflow is clipped, not an error
     assert scn.ngeom == 300
+
+
+def test_feasible_reference_respects_limits_and_stays_on_path():
+    """The re-planned joint reference obeys the speed limit where the IK reference
+    cannot, and keeps the tool close to the original path."""
+    from ur7e_bench.model import VELOCITY_LIMITS
+    from ur7e_bench.references import feasible_joint_reference
+    ref = wrist_sweep(speed=1.0)
+    assert ref.limit_ratio > 1.0
+    plan = feasible_joint_reference(ref, w_ori=1e-2)
+    assert np.all(np.abs(plan.qd) <= VELOCITY_LIMITS * 0.95 + 1e-9)
+    assert np.all(np.abs(np.diff(plan.qd, axis=0)) <= 40.0 * 1e-3 + 1e-9)
+    m = build_model(NOMINAL)
+    d = mujoco.MjData(m)
+    sid = m.site("tcp").id
+    err = []
+    for k in range(0, len(plan.t), 10):
+        d.qpos[:] = plan.q[k]
+        mujoco.mj_kinematics(m, d)
+        err.append(np.linalg.norm(d.site_xpos[sid] - ref.p[k]))
+    assert np.sqrt(np.mean(np.square(err))) < 2e-3          # L2 position error, RMS over time
+    assert plan.p is ref.p and plan.name.endswith("_feasible")
+
+
+def test_factory_builds_per_joint_and_feasible_controllers():
+    from ur7e_bench.controllers.factory import FeasibleReference, NAMES, make_controller
+    p = {f"kp{j + 1}": float(j + 1) for j in range(6)} | {f"ki{j + 1}": 0.0 for j in range(6)}
+    pid = make_controller("VelPID+FF", p)
+    assert np.allclose(pid.kp, [1, 2, 3, 4, 5, 6])
+    mpc = make_controller("MPC", {"rate_hz": 100, "w_v": 1e-4, "w_du": 1e-4, "dist_gain": 0.5})
+    assert mpc.N == 20 and mpc.rate_hz == 100.0                 # 0.2 s preview window
+    f = make_controller("MPC (feasible ref)", {"rate_hz": 50, "w_v": 1e-4, "w_du": 1e-4,
+                                               "dist_gain": 0.5, "plan_w_ori": 1e-2})
+    assert isinstance(f, FeasibleReference) and f.rate_hz == 50.0
+    ref = wrist_sweep(speed=0.5)
+    f.reset(ref)
+    assert f.plan.name.endswith("_feasible")
+    with pytest.raises(KeyError):
+        make_controller("LQR", {})
+    assert "NMPC" in NAMES
+
+
+def test_converged_callback_stops_on_plateau():
+    import importlib.util
+    import optuna
+    spec = importlib.util.spec_from_file_location("tune", ROOT / "scripts" / "tune.py")
+    tune = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(tune)
+    optuna.logging.set_verbosity(optuna.logging.WARNING)
+    study = optuna.create_study(sampler=optuna.samplers.RandomSampler(seed=0))
+    study.optimize(lambda tr: 1.0, n_trials=500, callbacks=[tune.Converged(10, 5, 0.01)])
+    assert len(study.trials) == 10                                # flat objective: stops at min_trials
+
+
+def test_torque_mpc_and_nmpc_track_and_respect_the_speed_limit():
+    """Torque MPC/NMPC: small error on the figure-8, and on the infeasible wrist task they
+    hold the joint speed limit (no protective stop), unlike CTC on the raw IK reference."""
+    from ur7e_bench.controllers.factory import make_controller
+    fig8 = figure_eight(speed=1.0)
+    for name in ("MPC", "NMPC"):
+        c = make_controller(name, {"rate_hz": 100, "w_v": 1e-3, "w_a": 1e-6, "dist_gain": 0.3}, mode="torque")
+        r = UREnv(mode="torque", seed=0).run(c, fig8)
+        assert r.stop_reason == "" and c.fail_count == 0
+        assert tracking_metrics(r)["ee_rmse_mm"] < 2.0
+    wrist = wrist_sweep(speed=1.0)
+    mpc = make_controller("MPC", {"rate_hz": 100, "w_v": 1e-3, "w_a": 1e-6, "dist_gain": 0.3}, mode="torque")
+    assert UREnv(mode="torque", seed=0).run(mpc, wrist).stop_reason == ""
+    ctc = make_controller("CTC", {"wn": 40.0, "zeta": 1.0}, mode="torque")
+    assert UREnv(mode="torque", seed=0).run(ctc, wrist).stop_reason == "speed limit"
+
+
+def test_early_stop_is_charged_for_the_missing_steps():
+    from ur7e_bench.controllers.factory import make_controller
+    from ur7e_bench.metrics import UNSAFE_STEP_COST, episode_cost
+    ctc = make_controller("CTC", {"wn": 40.0, "zeta": 1.0}, mode="torque")
+    r = UREnv(mode="torque", seed=0).run(ctc, wrist_sweep(speed=1.0))
+    assert len(r.t) < r.n_expected
+    missing = (r.n_expected - len(r.t)) / r.n_expected
+    assert episode_cost(r) >= missing * UNSAFE_STEP_COST
+
+
+def test_factory_torque_names():
+    from ur7e_bench.controllers.factory import FeasibleReference, TORQUE_NAMES, make_controller
+    from ur7e_bench.controllers.torque_mpc import TorqueMPC
+    for name in TORQUE_NAMES:
+        params = {"MPC": {"rate_hz": 50}, "NMPC": {"rate_hz": 50}}.get(name.split(" ")[0], {})
+        c = make_controller(name, params, mode="torque")
+        assert c.output == "torque"
+        assert isinstance(c, FeasibleReference) == name.endswith("(feasible ref)")
+    assert make_controller("MPC", {"rate_hz": 100}, mode="torque").N == 20
+    assert isinstance(make_controller("MPC", {"rate_hz": 50}, mode="torque"), TorqueMPC)
+    with pytest.raises(KeyError):
+        make_controller("VelPID+FF", {}, mode="torque")
+
+
+def test_tuner_resumes_from_its_checkpoint(tmp_path):
+    """tune.py saves after each controller and skips controllers already in the checkpoint."""
+    import json
+    import subprocess
+    import sys
+    out = tmp_path / "gains.json"
+    cmd = [sys.executable, str(ROOT / "scripts" / "tune.py"), "--mode", "torque", "--dr", "1", "--seeds", "1",
+           "--trials", "1", "--only", "CTC", "PID+FF", "--out", str(out)]
+    # a checkpoint from an interrupted run that had finished CTC (same settings)
+    first = subprocess.run(cmd[:-5] + ["--only", "CTC", "--out", str(tmp_path / "x.json")],
+                           capture_output=True, text=True, timeout=600)
+    assert first.returncode == 0, first.stdout + first.stderr
+    done = json.loads((tmp_path / "x.json").read_text())
+    done["controllers"]["CTC"][0]["best_cost"] = -1.0              # marker: must be kept, not re-tuned
+    (tmp_path / "gains.partial.json").write_text(json.dumps(done))
+    res = subprocess.run(cmd, capture_output=True, text=True, timeout=600)
+    assert res.returncode == 0, res.stdout + res.stderr
+    assert "resuming" in res.stdout
+    final = json.loads(out.read_text())
+    assert final["controllers"]["CTC"][0]["best_cost"] == -1.0
+    assert "PID+FF" in final["controllers"] and not (tmp_path / "gains.partial.json").exists()
+
+
+def test_viewer_loads_tuned_gains(tmp_path, monkeypatch):
+    """view.make_controller builds the controller from a gains file (both interfaces)."""
+    import importlib.util
+    import json
+    spec = importlib.util.spec_from_file_location("view", ROOT / "scripts" / "view.py")
+    view = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(view)
+    path = tmp_path / "g.json"
+    monkeypatch.setattr(view, "gains_file", lambda task, cost, mode="velocity": path)
+    path.write_text(json.dumps({"controllers": {"CTC": [{"seed": 0, "best_params": {"wn": 30.0, "zeta": 1.0}}]}}))
+    assert view.make_controller("CTC", "figure8", "position", 0, 0, mode="torque").name == "CTC"
+    path.write_text(json.dumps({"controllers": {"MPC": [{"seed": 0, "best_params": {"rate_hz": 50}}]}}))
+    assert view.make_controller("MPC", "figure8", "position", 0, 0).output == "velocity"

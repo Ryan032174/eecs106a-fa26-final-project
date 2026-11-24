@@ -188,3 +188,68 @@ def wrist_sweep(
 
 
 TASKS = {"figure8": figure_eight, "wrist": wrist_sweep}
+
+
+def feasible_joint_reference(ref: Reference, w_ori: float = 0.01, vel_limit: float | np.ndarray = None,
+                             acc_limit: float = 40.0, k_track: float = 50.0) -> Reference:
+    """Joint reference that respects joint speed and acceleration limits while staying
+    as close as possible to the task-space path (the "properly applied" input for
+    joint-space controllers on tasks whose IK reference is infeasible).
+
+    Offline, step by step at the reference rate, it solves a bounded least-squares
+    problem for the joint velocity qdot:
+
+        min || Jp qdot - (pdot_ref + k (p_ref - p)) ||_2^2 + w_ori || Jr qdot - k e_R ||_2^2
+            + 1e-6 || qdot ||_2^2
+        s.t. |qdot_i| <= vel_limit_i,  |qdot_i - qdot_prev_i| <= acc_limit * dt
+
+    with Jp, Jr the TCP position/rotation Jacobians of the nominal model and e_R the
+    orientation error (axis-angle, world frame). w_ori trades orientation against
+    position (units: m^2 per rad^2). Uses only the reference (known in advance, as the
+    IK reference already is); the task, its timing and the evaluation are unchanged.
+    Returns a copy of ref with q, qd, qdd replaced.
+    """
+    from scipy.optimize import lsq_linear
+
+    model = build_model(NOMINAL)
+    data = mujoco.MjData(model)
+    sid = model.site("tcp").id
+    dt = float(ref.t[1] - ref.t[0])
+    vlim = np.broadcast_to(VELOCITY_LIMITS * 0.95 if vel_limit is None else vel_limit, (6,)).astype(float)
+    pdot = np.gradient(ref.p, dt, axis=0)
+    R_ref = ref.R
+    q = ref.q[0].copy()
+    qd_prev = np.zeros(6)
+    Q = np.empty_like(ref.q)
+    QD = np.empty_like(ref.q)
+    jp, jr = np.zeros((3, 6)), np.zeros((3, 6))
+    sw = np.sqrt(w_ori)
+    for k in range(len(ref.t)):
+        data.qpos[:] = q
+        mujoco.mj_kinematics(model, data)
+        mujoco.mj_comPos(model, data)
+        mujoco.mj_jacSite(model, data, jp, jr, sid)
+        p = data.site_xpos[sid]
+        target_v = pdot[k] + k_track * (ref.p[k] - p)
+        A = [jp]
+        b = [target_v]
+        if R_ref is not None and w_ori > 0:
+            R = data.site_xmat[sid].reshape(3, 3)
+            E = R_ref @ R.T
+            angle = np.arccos(np.clip((np.trace(E) - 1) / 2, -1.0, 1.0))
+            axis = np.array([E[2, 1] - E[1, 2], E[0, 2] - E[2, 0], E[1, 0] - E[0, 1]])
+            e_rot = axis * (0.5 if angle < 1e-6 else angle / (2 * np.sin(angle)))
+            A.append(sw * jr)
+            b.append(sw * k_track * e_rot)
+        A.append(1e-3 * np.eye(6))
+        b.append(np.zeros(6))
+        lo = np.maximum(-vlim, qd_prev - acc_limit * dt)
+        hi = np.minimum(vlim, qd_prev + acc_limit * dt)
+        qd = lsq_linear(np.vstack(A), np.concatenate(b), bounds=(lo, hi), method="bvls").x
+        Q[k], QD[k] = q, qd
+        q = q + dt * qd
+        qd_prev = qd
+    QDD = np.gradient(QD, dt, axis=0)
+    out = dataclasses.replace(ref, q=Q, qd=QD, qdd=QDD, name=ref.name + "_feasible")
+    out.limit_ratio = float((np.abs(QD).max(axis=0) / VELOCITY_LIMITS).max())
+    return out

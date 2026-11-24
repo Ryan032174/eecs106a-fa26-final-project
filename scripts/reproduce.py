@@ -1,8 +1,9 @@
 """Regenerate every result in results/ from the code, with one command.
 
-    python scripts/reproduce.py                 # tune everything, then evaluate (about 1 h on 2 cores)
-    python scripts/reproduce.py --jobs 4        # run the 4 tuning jobs in parallel
+    python scripts/reproduce.py                 # tune everything to convergence, then evaluate (hours)
+    python scripts/reproduce.py --jobs 4        # run 4 of the 6 tuning jobs at a time
     python scripts/reproduce.py --eval-only     # keep the tuned gains, redo evaluations and plots
+    python scripts/reproduce.py --only torque   # only the jobs whose name contains "torque"
     python scripts/reproduce.py --dry-run       # print the commands only
 
 Tuning jobs are independent and safe to run in parallel (each process builds its
@@ -25,13 +26,20 @@ TUNE = {
     "tune_velocity_wrist": ["scripts/tune.py", "--mode", "velocity", "--dr", "6", "--task", "wrist"],
     "tune_velocity_wrist_pose": ["scripts/tune.py", "--mode", "velocity", "--dr", "6", "--task", "wrist",
                                  "--cost", "pose"],
-    "tune_torque": ["scripts/tune.py", "--mode", "torque"],
+    "tune_torque_figure8": ["scripts/tune.py", "--mode", "torque", "--dr", "6", "--task", "figure8"],
+    "tune_torque_wrist": ["scripts/tune.py", "--mode", "torque", "--dr", "6", "--task", "wrist"],
+    "tune_torque_wrist_pose": ["scripts/tune.py", "--mode", "torque", "--dr", "6", "--task", "wrist",
+                               "--cost", "pose"],
 }
 EVAL = {
     "eval_velocity_figure8": ["scripts/evaluate_velocity.py"],
     "eval_velocity_wrist": ["scripts/evaluate_velocity.py", "--task", "wrist"],
     "eval_velocity_wrist_pose": ["scripts/evaluate_velocity.py", "--task", "wrist", "--cost", "pose"],
-    "eval_torque": ["scripts/evaluate.py"],
+    "eval_torque_figure8": ["scripts/evaluate_velocity.py", "--mode", "torque"],
+    "eval_torque_wrist": ["scripts/evaluate_velocity.py", "--mode", "torque", "--task", "wrist"],
+    "eval_torque_wrist_pose": ["scripts/evaluate_velocity.py", "--mode", "torque", "--task", "wrist",
+                               "--cost", "pose"],
+    "plot_convergence": ["scripts/plot_convergence.py"],
 }
 
 
@@ -68,9 +76,14 @@ def main():
     ap.add_argument("--jobs", type=int, default=2, help="tuning jobs to run at the same time")
     ap.add_argument("--eval-only", action="store_true", help="skip tuning; use the gains in results/")
     ap.add_argument("--dry-run", action="store_true", help="print the commands and exit")
+    ap.add_argument("--only", nargs="+", metavar="TEXT",
+                    help="run only the jobs whose name contains one of these (e.g. --only torque)")
     args = ap.parse_args()
 
-    batches = ([] if args.eval_only else [("tuning", TUNE, max(1, args.jobs))]) + [("evaluation", EVAL, max(1, args.jobs))]
+    def pick(jobs):
+        return {k: v for k, v in jobs.items() if not args.only or any(t in k for t in args.only)}
+
+    batches = ([] if args.eval_only else [("tuning", pick(TUNE), max(1, args.jobs))]) + [("evaluation", pick(EVAL), max(1, args.jobs))]
     if args.dry_run:
         for label, jobs, _ in batches:
             print(f"# {label}")

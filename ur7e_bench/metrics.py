@@ -54,6 +54,12 @@ def tracking_metrics(r, t_transient: float = 1.0) -> dict:
     return out
 
 
+# Cost charged for every step an episode did not complete (protective stop or divergence):
+# the same per-remaining-step penalty the RL env uses (rl_env.MAX_STEP_COST), so an early
+# stop can never look cheaper than finishing the task.
+UNSAFE_STEP_COST = 50.0
+
+
 def episode_cost(r, w_tau: float = 1e-9, w_dtau: float = 1e-6, ori_lever_m: float = 0.0) -> float:
     """Undiscounted mean of the shared per-step cost
     c_k = ||p_k - p_ref,k||_2^2 + (L theta_k)^2 + w_tau ||tau_k||_2^2 + w_dtau ||tau_k - tau_(k-1)||_2^2
@@ -72,6 +78,8 @@ def episode_cost(r, w_tau: float = 1e-9, w_dtau: float = 1e-6, ori_lever_m: floa
         E = r.tcp_R @ r.tcp_R_ref.T
         th = np.arccos(np.clip((np.trace(E, axis1=1, axis2=2) - 1.0) / 2.0, -1.0, 1.0))
         c = c + (ori_lever_m * th) ** 2
-    if not np.all(np.isfinite(c)) or len(c) < len(r.t):
-        return np.inf
+    c = c[np.isfinite(c)]
+    n_total = max(getattr(r, "n_expected", 0) or len(r.t), len(c))
+    if len(c) < n_total:                     # stopped early: charge the missing steps
+        c = np.concatenate([c, np.full(n_total - len(c), UNSAFE_STEP_COST)])
     return float(np.mean(c))

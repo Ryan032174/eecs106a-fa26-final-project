@@ -58,6 +58,10 @@ SERVO_BANDWIDTH = 50.0      # wv [rad/s], first-order velocity-loop bandwidth
 SERVO_DELAY_STEPS = 2       # transport delay in 2 ms stream steps (4 ms)
 SERVO_ACC_LIMIT = 40.0      # [rad/s^2] per joint
 VELOCITY_CMD_LIMIT = np.pi  # UR5e/UR7e joint speed limit, 180 deg/s
+# Torque mode: the robot's safety system protective-stops when a joint exceeds its speed
+# limit (velocity commands are clipped instead). PLACEHOLDER: the rated 180 deg/s; the
+# lab's safety configuration may set a lower limit (open question for staff).
+PROTECTIVE_STOP_SPEED = np.pi
 
 
 @dataclasses.dataclass
@@ -84,6 +88,8 @@ class Rollout:
     reference: str = ""
     tcp_R: np.ndarray | None = None      # (n, 3, 3) TCP orientation
     tcp_R_ref: np.ndarray | None = None  # (3, 3) target orientation, if the reference has one
+    n_expected: int = 0                  # stream steps the full episode would have had
+    stop_reason: str = ""                # "" (completed), "speed limit" (protective stop), "diverged"
 
 
 class UREnv:
@@ -168,6 +174,7 @@ class UREnv:
         log = {k: [] for k in ("t", "q", "qd", "tau", "tcp", "q_ref", "tcp_ref", "sat", "tcp_R")}
         compute = []
         command = None
+        stop_reason = ""
         for k in range(n):
             t = k / STREAM_HZ
             if k % every == 0:
@@ -189,6 +196,10 @@ class UREnv:
             log["tcp_R"].append(self.data.site_xmat[self._tcp].reshape(3, 3).copy())
             log["sat"].append(sat)
             if not np.all(np.isfinite(self.data.qpos)):
+                stop_reason = "diverged"
+                break
+            if self.mode == "torque" and np.any(np.abs(self.data.qvel) > PROTECTIVE_STOP_SPEED):
+                stop_reason = "speed limit"
                 break
         a = {k: np.array(v) for k, v in log.items()}
         return Rollout(
@@ -197,4 +208,5 @@ class UREnv:
             saturated=a["sat"], controller=getattr(controller, "name", type(controller).__name__),
             mode=self.mode, rate_hz=controller.rate_hz, reference=ref.name,
             tcp_R=a["tcp_R"], tcp_R_ref=getattr(ref, "R", None),
+            n_expected=n, stop_reason=stop_reason,
         )

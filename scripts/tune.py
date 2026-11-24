@@ -7,10 +7,22 @@ tuning seed. Several independent tuning seeds give the classical side a
 "seed" spread like RL. The budget (trials, environment steps, wall time) is
 recorded so it can be reported next to RL training budgets.
 
+Tuning protocol ("as good as possible", the TA's rule): each tuning seed runs until
+the best cost stops improving - at least --min-trials, then stop once the best has
+improved by less than --tol (relative) over the last --patience trials, capped at
+--max-trials. Pass --trials N to use a fixed budget instead. The best-so-far curve of
+every seed is saved, so convergence can be checked (scripts/plot_convergence.py).
+
+Velocity-mode search spaces are each method's best practice: per-joint PID gains,
+MPC rate (horizon = the shared 0.2 s preview window), and joint-space controllers
+also run on a feasible re-planned reference ("... (feasible ref)", see
+controllers/factory.py). Ranges are wide; the tuner warns when a best value lands at a
+range edge.
+
 Usage:
   python scripts/tune.py                              # torque mode, fixed plant (original baselines)
   python scripts/tune.py --mode velocity --dr 6       # velocity mode, randomized plants (fair protocol)
-  python scripts/tune.py --mode velocity --dr 6 --only MPC --trials 40 --seeds 3
+  python scripts/tune.py --mode velocity --dr 6 --only MPC --seeds 3
 
 Output: results/tuned_gains.json (torque, no DR) or
         results/tuned_gains_<mode>[_dr].json
@@ -27,11 +39,7 @@ import numpy as np
 import optuna
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
-from ur7e_bench.controllers.classical import (  # noqa: E402
-    ComputedTorque, PIDFeedforward, VelocityPIDFeedforward,
-)
-from ur7e_bench.controllers.mpc import VelocityMPC  # noqa: E402
-from ur7e_bench.controllers.nmpc import TaskSpaceNMPC  # noqa: E402
+from ur7e_bench.controllers.factory import FEASIBLE, make_controller  # noqa: E402
 from ur7e_bench.env import UREnv, MEASURED_JOINT_NOISE_STD  # noqa: E402
 from ur7e_bench.metrics import episode_cost  # noqa: E402
 from ur7e_bench.model import PlantParams  # noqa: E402
@@ -44,36 +52,110 @@ SENSOR_NOISE = MEASURED_JOINT_NOISE_STD   # measured on the lab arm (env.py)
 
 SPACES = {
     "torque": {
-        "CTC": lambda tr: ComputedTorque(
-            wn=tr.suggest_float("wn", 5, 150, log=True), zeta=tr.suggest_float("zeta", 0.4, 3.0)),
-        "PID+FF": lambda tr: PIDFeedforward(
-            wn=tr.suggest_float("wn", 5, 150, log=True),
-            zeta=tr.suggest_float("zeta", 0.4, 3.0),
-            ki_frac=tr.suggest_float("ki_frac", 0.0, 2.0)),
+        # each returns the parameter dict that factory.make_controller(..., mode="torque") understands
+        "PID+FF": lambda tr: _tpid_params(tr),
+        "CTC": lambda tr: _ctc_params(tr),
+        "MPC": lambda tr: _tmpc_params(tr),
+        "NMPC": lambda tr: dict(_tmpc_params(tr), w_r=tr.suggest_float("w_r", 1e-6, 10.0, log=True)),
+        "PID+FF" + FEASIBLE: lambda tr: _tpid_params(tr),
+        "CTC" + FEASIBLE: lambda tr: _ctc_params(tr),
+        "MPC" + FEASIBLE: lambda tr: _tmpc_params(tr),
     },
     "velocity": {
-        "VelPID+FF": lambda tr: VelocityPIDFeedforward(
-            kp=tr.suggest_float("kp", 1.0, 100.0, log=True),
-            ki=tr.suggest_float("ki", 0.0, 2000.0)),
-        "MPC": lambda tr: VelocityMPC(
-            w_v=tr.suggest_float("w_v", 1e-7, 1e-1, log=True),
-            w_du=tr.suggest_float("w_du", 1e-6, 1e-1, log=True),
-            # > 1 would over-correct the disturbance estimate every step: a real limit
-            dist_gain=tr.suggest_float("dist_gain", 0.02, 1.0)),
-        "NMPC": lambda tr: TaskSpaceNMPC(
-            w_r=tr.suggest_float("w_r", 1e-5, 1.0, log=True),
-            w_v=tr.suggest_float("w_v", 1e-7, 1e-1, log=True),
-            w_du=tr.suggest_float("w_du", 1e-6, 1e-1, log=True),
+        # each returns the parameter dict that factory.make_controller understands
+        "VelPID+FF": lambda tr: _pid_params(tr),
+        "VelPID+FF" + FEASIBLE: lambda tr: _pid_params(tr),
+        "MPC": lambda tr: _mpc_params(tr),
+        "MPC" + FEASIBLE: lambda tr: _mpc_params(tr),
+        "NMPC": lambda tr: dict(
+            # rates whose solve fits the step budget (measured: ~3 ms per 10 ms step at 100 Hz)
+            rate_hz=tr.suggest_categorical("rate_hz", [50, 100]),
+            w_r=tr.suggest_float("w_r", 1e-6, 10.0, log=True),
+            w_v=tr.suggest_float("w_v", 1e-9, 10.0, log=True),
+            w_du=tr.suggest_float("w_du", 1e-8, 100.0, log=True),
             dist_gain=tr.suggest_float("dist_gain", 0.02, 1.0)),
     },
 }
+
+
+# Torque PID/CTC: wn and zeta ranges widened Nov 23 (optima hit wn = 5, zeta = 0.3 on the
+# wrist task, where the raw IK reference is infeasible and softer tracking avoids protective stops).
+def _tpid_params(tr):
+    return dict(wn=tr.suggest_float("wn", 0.5, 300, log=True), zeta=tr.suggest_float("zeta", 0.05, 3.0),
+                ki_frac=tr.suggest_float("ki_frac", 0.0, 2.0))
+
+
+def _ctc_params(tr):
+    return dict(wn=tr.suggest_float("wn", 0.5, 300, log=True), zeta=tr.suggest_float("zeta", 0.05, 3.0))
+
+
+def _tmpc_params(tr):
+    """Torque MPC/NMPC (controllers.torque_mpc). 250 Hz is excluded: its solve (6N = 300
+    coupled variables) does not fit the 4 ms step."""
+    return dict(
+        rate_hz=tr.suggest_categorical("rate_hz", [50, 100]),
+        w_v=tr.suggest_float("w_v", 1e-9, 10.0, log=True),
+        w_a=tr.suggest_float("w_a", 1e-12, 1e-2, log=True),
+        dist_gain=tr.suggest_float("dist_gain", 0.02, 1.0))
+
+
+def _pid_params(tr):
+    """Per-joint gains, as the course's Lab 7 controller uses."""
+    p = {}
+    for j in range(6):
+        p[f"kp{j + 1}"] = tr.suggest_float(f"kp{j + 1}", 0.5, 300.0, log=True)
+        p[f"ki{j + 1}"] = tr.suggest_float(f"ki{j + 1}", 0.01, 1e4, log=True)
+    return p
+
+
+def _pid_shared(tr):
+    """Stage 1 of PID tuning: one kp and one ki for all joints (a 2-D search)."""
+    kp = tr.suggest_float("kp", 0.5, 300.0, log=True)
+    ki = tr.suggest_float("ki", 0.01, 1e4, log=True)
+    return {**{f"kp{j + 1}": kp for j in range(6)}, **{f"ki{j + 1}": ki for j in range(6)}}
+
+
+# Controllers tuned in two stages: a low-dimensional search first, then the full space
+# warm-started at the stage-1 optimum (so the full search can only improve on it).
+WARM_START = {"VelPID+FF": _pid_shared, "VelPID+FF" + FEASIBLE: _pid_shared}
+
+
+def _mpc_params(tr):
+    return dict(
+        # 500 Hz is excluded: its solve (~3.7 ms) exceeds the 2 ms step
+        rate_hz=tr.suggest_categorical("rate_hz", [50, 100, 250]),
+        w_v=tr.suggest_float("w_v", 1e-9, 10.0, log=True),
+        w_du=tr.suggest_float("w_du", 1e-8, 100.0, log=True),
+        # > 1 would over-correct the disturbance estimate every step: a real limit
+        dist_gain=tr.suggest_float("dist_gain", 0.02, 1.0))
+
+
+class Converged:
+    """Optuna callback: stop once the best value has stopped improving."""
+
+    def __init__(self, min_trials, patience, tol):
+        self.min_trials, self.patience, self.tol = min_trials, patience, tol
+
+    def __call__(self, study, trial):
+        vals = [t.value for t in study.trials if t.value is not None]
+        n = len(vals)
+        if n < max(self.min_trials, self.patience + 1):
+            return
+        best_now = min(vals)
+        best_before = min(vals[: n - self.patience])
+        if best_before - best_now <= self.tol * abs(best_before):
+            study.stop()
 
 
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--mode", choices=sorted(SPACES), default="torque")
     ap.add_argument("--dr", type=int, default=0, help="number of randomized training conditions (0 = fixed plant)")
-    ap.add_argument("--trials", type=int, default=30)
+    ap.add_argument("--trials", type=int, help="fixed budget per seed (default: tune until converged)")
+    ap.add_argument("--min-trials", type=int, default=40)
+    ap.add_argument("--max-trials", type=int, default=200)
+    ap.add_argument("--patience", type=int, default=30)
+    ap.add_argument("--tol", type=float, default=0.01, help="relative improvement that still counts")
     ap.add_argument("--seeds", type=int, default=3)
     ap.add_argument("--only", nargs="+", help="tune only these controllers")
     ap.add_argument("--task", choices=sorted(TASKS), default="figure8",
@@ -102,11 +184,27 @@ def main():
         return refs[speed]
 
     lever = 0.1 if args.cost == "pose" else 0.0
-    results = {"task": args.task, "cost": args.cost, "mode": args.mode, "dr_conditions": args.dr, "trials_per_seed": args.trials,
+    protocol = (f"fixed {args.trials} trials" if args.trials else
+                f"converged: min {args.min_trials}, max {args.max_trials}, patience {args.patience}, tol {args.tol}")
+    results = {"task": args.task, "cost": args.cost, "mode": args.mode, "dr_conditions": args.dr, "protocol": protocol,
                "sensor_noise_std": SENSOR_NOISE, "controllers": {}}
     if not args.dr:
         results["train_speeds"] = FIXED_PLANT_SPEEDS
+    # Progress is saved after every controller to <out>.partial.json, and a rerun with the
+    # same settings resumes from it (long runs survive interruptions).
+    partial = out.with_name(out.stem + ".partial.json")
+    keys = ("task", "cost", "mode", "dr_conditions", "protocol", "sensor_noise_std")
+    if partial.exists():
+        prev = json.loads(partial.read_text())
+        if all(prev.get(k) == results[k] for k in keys):
+            done = {k: v for k, v in prev["controllers"].items() if k in spaces}
+            results["controllers"].update(done)
+            if done:
+                print(f"resuming: {sorted(done)} already tuned ({partial.name})", flush=True)
+    out.parent.mkdir(parents=True, exist_ok=True)
     for name, make in spaces.items():
+        if name in results["controllers"]:
+            continue
         runs = []
         for seed in range(args.seeds):
             if args.dr:
@@ -117,25 +215,57 @@ def main():
                     for i, (p, _) in enumerate(conds)]
             t0, steps = time.time(), 0
 
+            extra = {"plan_w_ori": max(lever ** 2, 1e-4)} if name.endswith(FEASIBLE) else {}
+
+            def build(trial):
+                return make_controller(name, {**make(trial), **extra}, mode=args.mode)
+
             def objective(trial):
                 nonlocal steps
                 costs = []
                 for env, (_, speed) in zip(envs, conds):
-                    r = env.run(make(trial), ref(speed))
+                    r = env.run(build(trial), ref(speed))
                     steps += len(r.t)
                     costs.append(episode_cost(r, ori_lever_m=lever))
                 return float(np.mean(costs))
 
-            study = optuna.create_study(sampler=optuna.samplers.TPESampler(seed=seed))
-            study.optimize(objective, n_trials=args.trials)
+            def run_study(space, enqueue=None):
+                nonlocal make
+                make_saved, make = make, space
+                st = optuna.create_study(sampler=optuna.samplers.TPESampler(seed=seed))
+                if enqueue:
+                    st.enqueue_trial(enqueue)
+                if args.trials:
+                    st.optimize(objective, n_trials=args.trials)
+                else:
+                    st.optimize(objective, n_trials=args.max_trials,
+                                callbacks=[Converged(args.min_trials, args.patience, args.tol)])
+                make = make_saved
+                return st
+
+            curve = []
+            stage1 = None
+            if args.mode == "velocity" and name in WARM_START:
+                stage1 = run_study(WARM_START[name])
+                curve += [t.value for t in stage1.trials]
+                b = stage1.best_params
+                start = {**{f"kp{j + 1}": b["kp"] for j in range(6)}, **{f"ki{j + 1}": b["ki"] for j in range(6)}}
+                study = run_study(make, enqueue=start)
+            else:
+                study = run_study(make)
+            curve += [t.value for t in study.trials]
             runs.append({
-                "seed": seed, "best_params": study.best_params, "best_cost": study.best_value,
-                "best_so_far": np.minimum.accumulate([t.value for t in study.trials]).tolist(),
+                "seed": seed, "best_params": {**study.best_params, **extra}, "best_cost": study.best_value,
+                "trials": len(curve),
+                "stage1_trials": len(stage1.trials) if stage1 else 0,
+                "best_so_far": np.minimum.accumulate(curve).tolist(),
                 "env_steps": steps, "wall_s": time.time() - t0,
                 "conditions": [{"speed": s, "payload_kg": p.extra_payload_kg,
                                 "gripper_kg": p.gripper_mass_kg} for p, s in conds],
             })
             for pname, dist in study.best_trial.distributions.items():
+                if not hasattr(dist, "low"):
+                    continue                      # categorical
                 lo, hi = dist.low, dist.high
                 v = study.best_params[pname]
                 edge = (v - lo) / (hi - lo) if not getattr(dist, "log", False) else \
@@ -143,21 +273,25 @@ def main():
                 if edge > 0.97 or edge < 0.03:
                     print(f"  WARNING {name} seed {seed}: {pname}={v:.4g} is at the edge of "
                           f"[{lo:g}, {hi:g}]; widen the range unless the bound is physical", flush=True)
-            print(f"{name} seed {seed}: cost {study.best_value:.3e} params {study.best_params} "
+            print(f"{name} seed {seed}: cost {study.best_value:.3e} after {len(curve)} trials"
+                  f"{f' ({len(stage1.trials)} shared-gain + {len(study.trials)} per-joint)' if stage1 else ''}, "
+                  f"params {study.best_params} "
                   f"({time.time() - t0:.0f} s)", flush=True)
         results["controllers"][name] = runs
+        partial.write_text(json.dumps(results, indent=2))
 
-    out.parent.mkdir(parents=True, exist_ok=True)
+
     if args.only and out.exists():
         # Re-tuning a subset: keep the other controllers' results in the file.
         old = json.loads(out.read_text())
         defaults = {"task": "figure8", "cost": "position"}
-        for k in ("task", "cost", "mode", "dr_conditions", "trials_per_seed"):
+        for k in ("task", "cost", "mode", "dr_conditions", "protocol"):
             if old.get(k, defaults.get(k)) != results[k]:
                 raise SystemExit(f"{out} was made with {k}={old.get(k)}, not {results[k]}; use --out")
         old["controllers"].update(results["controllers"])
         results = old
     out.write_text(json.dumps(results, indent=2))
+    partial.unlink(missing_ok=True)
     print("saved", out, flush=True)
 
 
