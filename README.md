@@ -45,6 +45,7 @@ ur7e_bench/
   controllers/base.py         controller interface + gravity-free nominal dynamics
   controllers/classical.py    CTC, PID+FF (torque); VelocityPIDFeedforward (velocity)
   controllers/mpc.py          linear joint-space MPC on the servo model (OSQP, offset-free)
+  controllers/pid_gravity.py  PID+g: Lab 7 joint PID with bounded integral (velocity), PID+g+ID ff (torque)
   controllers/nmpc.py         task-space NMPC (real-time iteration)
   controllers/torque_mpc.py   torque-interface MPC and task-space NMPC (inverse-dynamics MPC, OSQP)
   controllers/learned.py      wraps a trained policy as a controller
@@ -63,7 +64,8 @@ scripts/
   plot_convergence.py         tuning curves (best cost vs trial) for every controller and seed
   kinematics_check.py         compare the model's kinematics with tf2_echo poses from the real arm
   check_commit.py             commit check (big files, forbidden types, secrets); run by the hook
-docs/                         lab-session checklists
+docs/                         lab-session checklists; PID_GRAVITY.md (PID+g equations)
+ros2/pid_gravity_control/     ROS 2 node: runs any ur7e_bench velocity controller on the lab UR7e
 tests/                        test_core.py (behaviour), test_files.py (every file is the right file)
 ```
 

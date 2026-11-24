@@ -694,3 +694,81 @@ def test_viewer_loads_tuned_gains(tmp_path, monkeypatch):
     assert view.make_controller("CTC", "figure8", "position", 0, 0, mode="torque").name == "CTC"
     path.write_text(json.dumps({"controllers": {"MPC": [{"seed": 0, "best_params": {"rate_hz": 50}}]}}))
     assert view.make_controller("MPC", "figure8", "position", 0, 0).output == "velocity"
+
+
+# ---- PID + gravity baseline (ur7e_bench/controllers/pid_gravity.py) ----------
+
+class _FixedRef:
+    """Minimal stand-in for references.Reference: one constant sample."""
+
+    def __init__(self, q, qd, qdd=None):
+        self.q = np.atleast_2d(q)
+        self._s = (np.asarray(q, float), np.asarray(qd, float), np.zeros(6) if qdd is None else qdd)
+
+    def at(self, t):
+        return self._s
+
+
+def test_pid_gravity_equals_velpid_ff_when_unclamped():
+    from types import SimpleNamespace
+
+    from ur7e_bench.controllers.classical import VelocityPIDFeedforward
+    from ur7e_bench.controllers.pid_gravity import VelocityPIDGravity
+
+    rng = np.random.default_rng(0)
+    ref = _FixedRef(HOME_Q + 0.01, np.full(6, 0.05))
+    a = VelocityPIDFeedforward(kp=20.0, ki=300.0, rate_hz=125.0)
+    b = VelocityPIDGravity(kp=20.0, ki=300.0, kd=0.0, i_limit=np.inf, alpha=1.0, rate_hz=125.0)
+    a.reset(ref), b.reset(ref)
+    for k in range(50):
+        obs = SimpleNamespace(t=k / 125.0, q=HOME_Q + rng.normal(0, 1e-3, 6), qd=rng.normal(0, 1e-2, 6))
+        np.testing.assert_allclose(a.act(obs, ref), b.act(obs, ref), atol=1e-12)
+
+
+def test_pid_gravity_integral_is_clamped():
+    from types import SimpleNamespace
+
+    from ur7e_bench.controllers.pid_gravity import VelocityPIDGravity
+
+    ref = _FixedRef(HOME_Q + 0.05, np.zeros(6))
+    c = VelocityPIDGravity(kp=0.0, ki=500.0, i_limit=0.2)
+    c.reset(ref)
+    obs = SimpleNamespace(t=0.0, q=HOME_Q, qd=np.zeros(6))
+    for _ in range(2000):
+        c.act(obs, ref)
+    assert np.all(np.abs(c.last_terms["u_i"]) <= 0.2 + 1e-12)
+
+
+def test_pid_gravity_torque_output_is_gravity_free():
+    # On the reference and at rest the controller sends 0: gravity comes from
+    # the robot (UREnv adds the nominal g(q), as UR direct_torque does).
+    from types import SimpleNamespace
+
+    from ur7e_bench.controllers.pid_gravity import TorquePIDGravity
+
+    ref = _FixedRef(HOME_Q, np.zeros(6))
+    c = TorquePIDGravity()
+    c.reset(ref)
+    u = c.act(SimpleNamespace(t=0.0, q=HOME_Q, qd=np.zeros(6)), ref)
+    np.testing.assert_allclose(u, 0.0, atol=1e-9)
+
+
+def test_pid_gravity_tracks_through_servo():
+    from ur7e_bench.controllers.pid_gravity import VelocityPIDGravity
+
+    env = UREnv(plant=NOMINAL, mode="velocity")
+    r = env.run(VelocityPIDGravity(), figure_eight(speed=0.5))
+    assert tracking_metrics(r)["ee_rmse_mm"] < 5.0
+
+
+def test_pid_gravity_clamp_keeps_ood_payload_stable():
+    # Gains of VelPID+FF tuning seed 2 (results/tuned_gains_velocity_dr.json),
+    # which goes unstable with the unmodeled +2 kg payload; the integral clamp
+    # keeps the same kp/ki stable.
+    from ur7e_bench.controllers.pid_gravity import VelocityPIDGravity
+    from ur7e_bench.model import PlantParams
+
+    env = UREnv(plant=PlantParams(extra_payload_kg=2.0), mode="velocity", sensor_noise_std=1e-4)
+    c = VelocityPIDGravity(kp=25.24, ki=620.7, i_limit=0.3, rate_hz=500.0)
+    r = env.run(c, figure_eight(speed=0.5))
+    assert tracking_metrics(r)["ee_rmse_mm"] < 5.0

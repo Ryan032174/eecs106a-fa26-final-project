@@ -1,16 +1,17 @@
 """Build controllers from tuned parameters (one place for tune, evaluate, view).
 
 Velocity interface (mode="velocity", the hardware path) names:
-* "VelPID+FF", "MPC", "NMPC" - track the task's own joint reference (IK of the path).
-* "VelPID+FF (feasible ref)", "MPC (feasible ref)" - the same controllers tracking a
+* "VelPID+FF", "PID+g", "MPC", "NMPC" - track the task's own joint reference (IK of the path).
+  PID+g is the Lab 7 joint PID with derivative term and bounded integral (pid_gravity.py).
+* "VelPID+FF (feasible ref)", "PID+g (feasible ref)", "MPC (feasible ref)" - the same controllers tracking a
   joint reference re-planned offline to respect joint speed/acceleration limits
   (references.feasible_joint_reference). This is the standard way to apply a
   joint-space controller to a path whose IK reference is infeasible; the task and its
   evaluation (task-space error vs the original path) are unchanged.
 
 Torque interface (mode="torque", simulation only: needs PolyScope >= 5.23) names:
-* "PID+FF", "CTC", "MPC", "NMPC" (controllers.classical, controllers.torque_mpc)
-* "PID+FF (feasible ref)", "CTC (feasible ref)", "MPC (feasible ref)".
+* "PID+FF", "PID+g", "CTC", "MPC", "NMPC" (controllers.classical, pid_gravity, torque_mpc)
+* "PID+FF (feasible ref)", "PID+g (feasible ref)", "CTC (feasible ref)", "MPC (feasible ref)".
 
 Parameter conventions (as stored in results/tuned_gains_*.json):
 * per-joint PID gains: kp1..kp6, ki1..ki6 (scalar kp/ki still accepted);
@@ -28,14 +29,18 @@ from .classical import VelocityPIDFeedforward
 from .mpc import VelocityMPC
 from .classical import ComputedTorque, PIDFeedforward
 from .nmpc import TaskSpaceNMPC
+from .pid_gravity import TorquePIDGravity, VelocityPIDGravity
 from .torque_mpc import TorqueMPC, TorqueNMPC
 
 PREVIEW_S = 0.2                      # lookahead window shared by MPC, NMPC and RL (10 steps at 50 Hz)
 FEASIBLE = " (feasible ref)"
-CLASSES = {"VelPID+FF": VelocityPIDFeedforward, "MPC": VelocityMPC, "NMPC": TaskSpaceNMPC}
-NAMES = ["VelPID+FF", "MPC", "NMPC", "VelPID+FF" + FEASIBLE, "MPC" + FEASIBLE]
-TORQUE_CLASSES = {"PID+FF": PIDFeedforward, "CTC": ComputedTorque, "MPC": TorqueMPC, "NMPC": TorqueNMPC}
-TORQUE_NAMES = ["PID+FF", "CTC", "MPC", "NMPC", "PID+FF" + FEASIBLE, "CTC" + FEASIBLE, "MPC" + FEASIBLE]
+CLASSES = {"VelPID+FF": VelocityPIDFeedforward, "PID+g": VelocityPIDGravity, "MPC": VelocityMPC,
+           "NMPC": TaskSpaceNMPC}
+NAMES = ["VelPID+FF", "PID+g", "MPC", "NMPC", "VelPID+FF" + FEASIBLE, "PID+g" + FEASIBLE, "MPC" + FEASIBLE]
+TORQUE_CLASSES = {"PID+FF": PIDFeedforward, "PID+g": TorquePIDGravity, "CTC": ComputedTorque,
+                  "MPC": TorqueMPC, "NMPC": TorqueNMPC}
+TORQUE_NAMES = ["PID+FF", "PID+g", "CTC", "MPC", "NMPC", "PID+FF" + FEASIBLE, "PID+g" + FEASIBLE,
+                "CTC" + FEASIBLE, "MPC" + FEASIBLE]
 MODES = {"velocity": (CLASSES, NAMES), "torque": (TORQUE_CLASSES, TORQUE_NAMES)}
 
 _PLAN_CACHE: dict = {}

@@ -50,7 +50,7 @@ HELDOUT_SEED = 9999          # never used by tune.py (it uses 1000 + tuning seed
 SENSOR_NOISE = MEASURED_JOINT_NOISE_STD   # measured on the lab arm (env.py)
 
 BASE_COLORS = {"MPC": "#2a78d6", "VelPID+FF": "#eb6834", "PID+FF": "#eb6834", "NMPC": "#1baf7a",
-               "CTC": "#eda100", "PPO": "#8a4fd6"}
+               "CTC": "#eda100", "PPO": "#8a4fd6", "PID+g": "#c2338a"}
 
 
 def color(name):

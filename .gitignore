@@ -2,6 +2,9 @@ models/ur5e/_generated*.xml
 results/_tmp_*
 third_party/
 __pycache__/
+ros2/build/
+ros2/install/
+ros2/log/
 .pytest_cache/
 *.pyc
 .venv/

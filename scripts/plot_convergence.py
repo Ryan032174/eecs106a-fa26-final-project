@@ -20,7 +20,7 @@ import numpy as np  # noqa: E402
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 COLORS = {"MPC": "#2a78d6", "VelPID+FF": "#eb6834", "NMPC": "#1baf7a",
-          "CTC": "#eda100", "PID+FF": "#eb6834"}
+          "CTC": "#eda100", "PID+g": "#c2338a", "PID+FF": "#eb6834"}
 INK2, GRID, SURFACE = "#52514e", "#e1e0d9", "#fcfcfb"
 
 

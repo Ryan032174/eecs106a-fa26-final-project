@@ -59,6 +59,8 @@ SPACES = {
         "NMPC": lambda tr: dict(_tmpc_params(tr), w_r=tr.suggest_float("w_r", 1e-6, 10.0, log=True)),
         "PID+FF" + FEASIBLE: lambda tr: _tpid_params(tr),
         "CTC" + FEASIBLE: lambda tr: _ctc_params(tr),
+        "PID+g": lambda tr: _tpidg_params(tr),
+        "PID+g" + FEASIBLE: lambda tr: _tpidg_params(tr),
         "MPC" + FEASIBLE: lambda tr: _tmpc_params(tr),
     },
     "velocity": {
@@ -67,6 +69,8 @@ SPACES = {
         "VelPID+FF" + FEASIBLE: lambda tr: _pid_params(tr),
         "MPC": lambda tr: _mpc_params(tr),
         "MPC" + FEASIBLE: lambda tr: _mpc_params(tr),
+        "PID+g": lambda tr: _pidg_params(tr),
+        "PID+g" + FEASIBLE: lambda tr: _pidg_params(tr),
         "NMPC": lambda tr: dict(
             # rates whose solve fits the step budget (measured: ~3 ms per 10 ms step at 100 Hz)
             rate_hz=tr.suggest_categorical("rate_hz", [50, 100]),
@@ -97,6 +101,18 @@ def _tmpc_params(tr):
         w_v=tr.suggest_float("w_v", 1e-9, 10.0, log=True),
         w_a=tr.suggest_float("w_a", 1e-12, 1e-2, log=True),
         dist_gain=tr.suggest_float("dist_gain", 0.02, 1.0))
+
+
+def _tpidg_params(tr):
+    """Torque PID+g (pid_gravity.py): PID+FF's ranges plus the integral clamp."""
+    return dict(_tpid_params(tr), i_limit_frac=tr.suggest_float("i_limit_frac", 0.01, 1.0, log=True))
+
+
+def _pidg_params(tr):
+    """Velocity PID+g (Lab 7 PID, 125 Hz hardware rate): VelPID+FF's ranges, a derivative
+    gain and the integral clamp (rad/s)."""
+    return dict(kp=tr.suggest_float("kp", 0.5, 300.0, log=True), ki=tr.suggest_float("ki", 0.01, 1e4, log=True),
+                kd=tr.suggest_float("kd", 0.0, 3.0), i_limit=tr.suggest_float("i_limit", 0.003, 3.0, log=True))
 
 
 def _pid_params(tr):
