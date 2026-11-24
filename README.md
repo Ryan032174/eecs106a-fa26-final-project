@@ -60,6 +60,7 @@ scripts/
   hw_record.py                record /joint_states to CSV on the lab PC (read-only)
   hw_step_test.py             play a step plan on the lab arm (staff approval only) and log it
   view.py                     replay a controller run in the MuJoCo 3D viewer
+  view_rollout.py             live MuJoCo viewer of one run: push the arm (Ctrl + right-drag) while it tracks
   reproduce.py                regenerate all of results/ with one command
   plot_convergence.py         tuning curves (best cost vs trial) for every controller and seed
   kinematics_check.py         compare the model's kinematics with tf2_echo poses from the real arm

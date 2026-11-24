@@ -40,6 +40,8 @@ FILES = {
     "scripts/kinematics_check.py": ("Check that the simulation model's kinematics", ["compare", "main"]),
     "scripts/servo_id.py": ("Identify UR's joint velocity servo", ["fit_joint", "plan", "main"]),
     "scripts/train_ppo.py": ("Train a PPO tracking policy", ["main"]),
+    "scripts/plot_convergence.py": ("Plot tuning convergence", ["main"]),
+    "scripts/view_rollout.py": ("View one simulated run in the MuJoCo 3D viewer", ["main"]),
     "scripts/check_commit.py": ("Pre-commit safety check", ["main"]),
     "scripts/plot_convergence.py": ("Plot tuning convergence", ["plot", "main"]),
     "scripts/reproduce.py": ("Regenerate every result in results/ from the code", ["TUNE", "EVAL", "main"]),
