@@ -132,6 +132,8 @@ def experiment_config(args, seed):
     paths = [*ROOT.glob("ur7e_bench/**/*.py"), *ROOT.glob("scripts/*.py"), *ROOT.glob("scripts/*.sh"),
              *ROOT.glob("models/**/*.xml"), *ROOT.glob("models/**/*.stl"), ROOT / "requirements.txt",
              ROOT / "requirements-ppo.txt"]
+    # model._generated_*.xml are temporary files that parallel tuning jobs create and delete
+    paths = [p for p in paths if not p.name.startswith("_generated")]
     ppo = dict(n_steps=args.rollout_steps, batch_size=args.batch_size, learning_rate=3e-4,
                gamma=1.0, gae_lambda=0.95, ent_coef=0.0, clip_range=0.2, target_kl=0.02,
                n_epochs=10, vf_coef=0.5, max_grad_norm=0.5, normalize_advantage=True,
@@ -326,8 +328,10 @@ def train(args, seed):
     config["started_at_utc"] = datetime.now(timezone.utc).isoformat()
     diff = subprocess.run(["git", "diff", "--binary"], cwd=ROOT, text=True, capture_output=True)
     prefix.with_name(prefix.name + "_source.patch").write_text(diff.stdout, encoding="utf-8")
+    # text sources only: the meshes (.stl) are binary and are pinned by their hash in the manifest
     write_json(prefix.with_name(prefix.name + "_source.json"),
-               {rel: (ROOT / rel).read_text(encoding="utf-8") for rel in config["source_sha256"]})
+               {rel: (ROOT / rel).read_text(encoding="utf-8") for rel in config["source_sha256"]
+                if pathlib.Path(rel).suffix.lower() != ".stl" and (ROOT / rel).exists()})
     prefix.with_name(prefix.name + "_requirements.txt").write_text(
         "\n".join(f"{name}=={version}" for name, version in sorted(config["packages"].items())) + "\n",
         encoding="utf-8")
