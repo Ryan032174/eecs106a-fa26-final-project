@@ -62,6 +62,7 @@ ur7e_bench/
   controllers/mpc.py          linear joint-space MPC on the servo model (OSQP, offset-free)
   controllers/pid_gravity.py  PID+g: Lab 7 joint PID with bounded integral (velocity), PID+g+ID ff (torque)
   controllers/nmpc.py         task-space NMPC (real-time iteration)
+  controllers/model_ff.py     PID + model-based feedforward (delay preview, servo-lag inversion) on the velocity interface (Mihir)
   controllers/torque_mpc.py   torque-interface MPC and task-space NMPC (inverse-dynamics MPC, OSQP)
   controllers/learned.py      wraps a trained policy as a controller
   controllers/factory.py      builds controllers from tuned parameters; feasible-reference variants

@@ -2,7 +2,8 @@
 
 Velocity interface (mode="velocity", the hardware path) names:
 * "VelPID+FF", "PID+g", "MPC", "NMPC" - track the task's own joint reference (IK of the path).
-  PID+g is the Lab 7 joint PID with derivative term and bounded integral (pid_gravity.py).
+  PID+g is the Lab 7 joint PID with derivative term and bounded integral (pid_gravity.py);
+  PID+ModelFF adds delay preview and servo-lag inversion to the feedforward (model_ff.py).
 * "VelPID+FF (feasible ref)", "PID+g (feasible ref)", "MPC (feasible ref)" - the same controllers tracking a
   joint reference re-planned offline to respect joint speed/acceleration limits
   (references.feasible_joint_reference). This is the standard way to apply a
@@ -28,15 +29,17 @@ from .base import Controller
 from .classical import VelocityPIDFeedforward
 from .mpc import VelocityMPC
 from .classical import ComputedTorque, PIDFeedforward
+from .model_ff import VelocityModelFF
 from .nmpc import TaskSpaceNMPC
 from .pid_gravity import TorquePIDGravity, VelocityPIDGravity
 from .torque_mpc import TorqueMPC, TorqueNMPC
 
 PREVIEW_S = 0.2                      # lookahead window shared by MPC, NMPC and RL (10 steps at 50 Hz)
 FEASIBLE = " (feasible ref)"
-CLASSES = {"VelPID+FF": VelocityPIDFeedforward, "PID+g": VelocityPIDGravity, "MPC": VelocityMPC,
-           "NMPC": TaskSpaceNMPC}
-NAMES = ["VelPID+FF", "PID+g", "MPC", "NMPC", "VelPID+FF" + FEASIBLE, "PID+g" + FEASIBLE, "MPC" + FEASIBLE]
+CLASSES = {"VelPID+FF": VelocityPIDFeedforward, "PID+g": VelocityPIDGravity, "PID+ModelFF": VelocityModelFF,
+           "MPC": VelocityMPC, "NMPC": TaskSpaceNMPC}
+NAMES = ["VelPID+FF", "PID+g", "PID+ModelFF", "MPC", "NMPC", "VelPID+FF" + FEASIBLE, "PID+g" + FEASIBLE,
+         "PID+ModelFF" + FEASIBLE, "MPC" + FEASIBLE]
 TORQUE_CLASSES = {"PID+FF": PIDFeedforward, "PID+g": TorquePIDGravity, "CTC": ComputedTorque,
                   "MPC": TorqueMPC, "NMPC": TorqueNMPC}
 TORQUE_NAMES = ["PID+FF", "PID+g", "CTC", "MPC", "NMPC", "PID+FF" + FEASIBLE, "PID+g" + FEASIBLE,

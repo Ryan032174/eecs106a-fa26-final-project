@@ -837,3 +837,37 @@ def test_shaped_reward_ranks_tracking_and_never_pays_to_fail():
     # ending early never pays: the failing decision is charged at least the floor for
     # itself and for every decision it skipped (finishing at the floor is never worse)
     assert last <= -rl_env.SHAPED_STEP_FLOOR * (decisions - n_bad + 1)
+
+
+def test_model_feedforward_beats_plain_feedforward_with_the_same_gains():
+    """PID+ModelFF (Mihir): delay preview + servo-lag inversion in the feedforward cut the
+    lag error of plain qd_ref feedforward at identical feedback gains (nominal plant)."""
+    from ur7e_bench.controllers.classical import VelocityPIDFeedforward
+    from ur7e_bench.controllers.model_ff import VelocityModelFF
+    ref = figure_eight(speed=1.0)
+    plain = UREnv(plant=NOMINAL, mode="velocity", seed=0).run(VelocityPIDFeedforward(kp=5.0, ki=0.0), ref)
+    model = UREnv(plant=NOMINAL, mode="velocity", seed=0).run(
+        VelocityModelFF(kp=5.0, ki=0.0, kd=0.0), ref)
+    assert not plain.failed and not model.failed
+    assert tracking_metrics(model)["ee_rmse_mm"] < 0.7 * tracking_metrics(plain)["ee_rmse_mm"]
+    # command clamps: |u| <= v_max and |du| <= a_max dt, even for a huge error
+    from types import SimpleNamespace
+    c = VelocityModelFF(kp=1e4, ki=0.0)
+    c.reset(ref)
+    obs = SimpleNamespace(t=0.5, q=ref.q[0] + 1.0, qd=np.zeros(6))
+    u1 = c.act(obs, ref)
+    u2 = c.act(SimpleNamespace(t=0.502, q=ref.q[0] - 1.0, qd=np.zeros(6)), ref)
+    assert np.abs(u1).max() <= c.v_max + 1e-12
+    assert np.abs(u2 - u1).max() <= c.a_max * c.dt + 1e-12
+
+
+def test_ctc_integral_term_removes_payload_offset():
+    """CTC with ki_frac > 0 (PID computed torque) beats PD computed torque under an
+    unmodeled payload; ki_frac = 0 keeps the classic PD law."""
+    from ur7e_bench.model import PlantParams
+    ref = figure_eight(speed=0.5)
+    plant = PlantParams(extra_payload_kg=2.0)
+    pd = UREnv(plant=plant, mode="torque", seed=0).run(ComputedTorque(wn=20.0, zeta=1.0), ref)
+    pid = UREnv(plant=plant, mode="torque", seed=0).run(ComputedTorque(wn=20.0, zeta=1.0, ki_frac=0.5,
+                                                                     i_limit=0.05), ref)
+    assert tracking_metrics(pid)["ee_rmse_mm"] < tracking_metrics(pd)["ee_rmse_mm"]

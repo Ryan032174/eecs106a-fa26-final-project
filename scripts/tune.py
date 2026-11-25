@@ -79,6 +79,8 @@ SPACES = {
         "MPC" + FEASIBLE: lambda tr: _mpc_params(tr),
         "PID+g": lambda tr: _pidg_params(tr),
         "PID+g" + FEASIBLE: lambda tr: _pidg_params(tr),
+        "PID+ModelFF": lambda tr: _modelff_params(tr),
+        "PID+ModelFF" + FEASIBLE: lambda tr: _modelff_params(tr),
         "NMPC": lambda tr: dict(
             # rates whose solve fits the step budget (measured: ~3 ms per 10 ms step at 100 Hz)
             rate_hz=tr.suggest_categorical("rate_hz", [50, 100]),
@@ -98,7 +100,17 @@ def _tpid_params(tr):
 
 
 def _ctc_params(tr):
-    return dict(wn=tr.suggest_float("wn", 0.5, 300, log=True), zeta=tr.suggest_float("zeta", 0.05, 3.0))
+    # integral term added Nov 25 (PD-only CTC left a steady offset under model error)
+    return dict(wn=tr.suggest_float("wn", 0.5, 300, log=True), zeta=tr.suggest_float("zeta", 0.05, 3.0),
+                ki_frac=tr.suggest_float("ki_frac", 0.0, 2.0),
+                i_limit=tr.suggest_float("i_limit", 1e-3, 1.0, log=True))
+
+
+def _modelff_params(tr):
+    """Velocity PID+ModelFF (model_ff.py): VelPID+FF's ranges plus derivative gain and
+    integral clamp; the servo model in the feedforward is the nominal one (not tuned)."""
+    return dict(kp=tr.suggest_float("kp", 0.5, 300.0, log=True), ki=tr.suggest_float("ki", 0.01, 1e4, log=True),
+                kd=tr.suggest_float("kd", 0.0, 3.0), i_limit=tr.suggest_float("i_limit", 1e-3, 1.0, log=True))
 
 
 def _tmpc_params(tr):

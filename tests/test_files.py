@@ -32,6 +32,7 @@ FILES = {
     "ur7e_bench/controllers/classical.py": ("Classical baselines", ["ComputedTorque", "VelocityPIDFeedforward"]),
     "ur7e_bench/controllers/mpc.py": ("Model predictive control on the velocity interface", ["VelocityMPC"]),
     "ur7e_bench/controllers/nmpc.py": ("Task-space nonlinear MPC on the velocity interface", ["TaskSpaceNMPC"]),
+    "ur7e_bench/controllers/model_ff.py": ("Model-based plant-inversion feedforward + PID on the velocity interface", ["VelocityModelFF"]),
     "ur7e_bench/controllers/pid_gravity.py": ("PID + gravity compensation baseline", ["VelocityPIDGravity", "TorquePIDGravity"]),
     "ur7e_bench/controllers/factory.py": ("Build controllers from tuned parameters", ["make_controller", "NAMES", "TORQUE_NAMES", "FeasibleReference"]),
     "ur7e_bench/controllers/torque_mpc.py": ("Model predictive control on the torque interface", ["TorqueMPC", "TorqueNMPC"]),
