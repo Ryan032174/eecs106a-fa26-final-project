@@ -31,11 +31,11 @@ from ur7e_bench.constraints import DEFAULT_CONSTRAINT_PENALTY
 
 
 def make_env(rank: int, seed: int, task="figure8", cost="position",
-             constraint_penalty_weight=DEFAULT_CONSTRAINT_PENALTY):
+             constraint_penalty_weight=DEFAULT_CONSTRAINT_PENALTY, reward_mode="shaped"):
     def _init():
         from ur7e_bench.rl_env import URTrackingEnv
         return URTrackingEnv(seed=seed * 1000 + rank, task=task, cost=cost,
-                             constraint_penalty_weight=constraint_penalty_weight)
+                             constraint_penalty_weight=constraint_penalty_weight, reward_mode=reward_mode)
     return _init
 
 
@@ -58,6 +58,9 @@ def parse_args(argv=None):
     ap.add_argument("--tensorboard-dir", type=pathlib.Path,
                     help="event root (default: out-dir/tensorboard), one subdirectory per seed")
     ap.add_argument("--overwrite", action="store_true")
+    ap.add_argument("--reward", choices=("shaped", "exact"), default="shaped",
+                    help="training reward: 'shaped' (learnable scale, default) or 'exact' (raw shared "
+                         "objective); checkpoints are selected on the exact objective either way")
     ap.add_argument("--constraint-penalty", type=float, default=DEFAULT_CONSTRAINT_PENALTY,
                     help="negative reward per violating joint/constraint per 20 ms (0 disables)")
     ap.add_argument("--check-only", action="store_true", help="check dependencies and reference rollouts; do not train")
@@ -135,7 +138,8 @@ def experiment_config(args, seed):
     # model._generated_*.xml are temporary files that parallel tuning jobs create and delete
     paths = [p for p in paths if not p.name.startswith("_generated")]
     ppo = dict(n_steps=args.rollout_steps, batch_size=args.batch_size, learning_rate=3e-4,
-               gamma=1.0, gae_lambda=0.95, ent_coef=0.0, clip_range=0.2, target_kl=0.02,
+               gamma=0.98 if args.reward == "shaped" else 1.0, gae_lambda=0.95, ent_coef=0.0,
+               clip_range=0.2, target_kl=0.02,
                n_epochs=10, vf_coef=0.5, max_grad_norm=0.5, normalize_advantage=True,
                policy_kwargs=dict(net_arch=dict(pi=[256, 256], vf=[256, 256]), log_std_init=-1.0))
     conditions = training_conditions(args.validation_conditions, seed=args.validation_seed)
@@ -152,7 +156,8 @@ def experiment_config(args, seed):
         preview_horizon=PREVIEW_H, preview_dt=1 / CONTROL_HZ, action_dim=6, action_scale=ACTION_SCALE,
         command_hold="full command including feedforward", sensor_noise_std=MEASURED_JOINT_NOISE_STD,
         weights=dict(w_tau=W_TAU, w_dtau=W_DTAU, ori_lever_m=0.1 if args.cost == "pose" else 0.0),
-        reward_scale=REWARD_SCALE, norm_obs=True, norm_reward=False, clip_obs=10.0,
+        reward_scale=REWARD_SCALE, reward_mode=args.reward, norm_obs=True,
+        norm_reward=args.reward == "shaped", clip_obs=10.0, clip_reward=100.0,
         termination="natural completion and failure are terminal; truncated=False",
         failure_policy=dict(joint_error_rad=UNSAFE_JOINT_ERR, max_stream_cost=MAX_STREAM_COST,
                             failure_cost=FAILURE_COST, benchmark_failure_cost="infinity"),
@@ -335,11 +340,12 @@ def train(args, seed):
     prefix.with_name(prefix.name + "_requirements.txt").write_text(
         "\n".join(f"{name}=={version}" for name, version in sorted(config["packages"].items())) + "\n",
         encoding="utf-8")
-    venv = VecMonitor(SubprocVecEnv([make_env(i, seed, args.task, args.cost, args.constraint_penalty)
+    venv = VecMonitor(SubprocVecEnv([make_env(i, seed, args.task, args.cost, args.constraint_penalty, args.reward)
                                     for i in range(args.envs)]),
                       filename=str(prefix.with_name(prefix.name + "_monitor.csv")),
                       info_keywords=("episode_cost", "training_episode_cost", "ppo_episode_cost", "failed"))
-    venv = VecNormalize(venv, norm_obs=True, norm_reward=False, clip_obs=10.0, gamma=1.0)
+    venv = VecNormalize(venv, norm_obs=True, norm_reward=config["norm_reward"], clip_obs=10.0,
+                        clip_reward=100.0, gamma=config["ppo"]["gamma"])
     try:
         model = PPO("MlpPolicy", venv, seed=seed, device="cpu", verbose=1, **config["ppo"])
         venv.seed(seed * 1000)  # override SB3's default seed+rank to match the recorded worker seeds
@@ -374,8 +380,10 @@ def preflight(args):
     torch.set_num_threads(args.torch_threads)
     rows = []
     for speed in TRAIN_SPEEDS:
+        # exact mode: checks that the raw return equals the shared objective exactly
         env = URTrackingEnv(task=args.task, cost=args.cost, plant=NOMINAL, randomize=False,
-                            sensor_noise_std=0, constraint_penalty_weight=args.constraint_penalty)
+                            sensor_noise_std=0, constraint_penalty_weight=args.constraint_penalty,
+                            reward_mode="exact")
         obs, _ = env.reset(seed=0, options={"speed": speed})
         total_reward = 0.0
         while True:

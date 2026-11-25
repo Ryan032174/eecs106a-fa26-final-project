@@ -413,7 +413,7 @@ def test_rl_unsafe_ending_never_pays():
     per-step reward, or PPO learns to end episodes early (seen in the first run)."""
     from ur7e_bench import rl_env
     from ur7e_bench.metrics import MAX_STREAM_COST
-    env = rl_env.URTrackingEnv(seed=0)
+    env = rl_env.URTrackingEnv(seed=0, reward_mode="exact")
     env.reset(seed=0)
     done, steps, total_reward = False, 0, 0.0
     while not done:
@@ -808,3 +808,32 @@ def test_pid_gravity_clamp_keeps_ood_payload_stable():
     c = VelocityPIDGravity(kp=25.24, ki=620.7, i_limit=0.3, rate_hz=500.0)
     r = env.run(c, figure_eight(speed=0.5))
     assert tracking_metrics(r)["ee_rmse_mm"] < 5.0
+
+
+def test_shaped_reward_ranks_tracking_and_never_pays_to_fail():
+    """PPO's default "shaped" reward: better tracking earns more, a failure always costs
+    more than finishing at the per-decision floor, and info[] still carries the exact
+    shared objective used for checkpoint selection."""
+    from ur7e_bench import rl_env
+    from ur7e_bench.metrics import ppo_episode_cost  # noqa: F401  (objective used in info)
+
+    def run(action):
+        env = rl_env.URTrackingEnv(plant=NOMINAL, randomize=False, sensor_noise_std=0, speeds=(0.5,))
+        env.reset(seed=0)
+        total, last, n, done = 0.0, 0.0, 0, False
+        while not done:
+            _, r, term, trunc, info = env.step(action)
+            total, last, n = total + r, r, n + 1
+            done = term or trunc
+        return total, last, n, info, env
+
+    good, _, _, info_good, _ = run(np.zeros(6))
+    assert not info_good["failed"] and np.isfinite(info_good["ppo_episode_cost"])
+    worse, _, _, info_worse, _ = run(np.full(6, 0.02))    # small constant velocity bias
+    assert not info_worse["failed"] and worse < good
+    _, last, n_bad, info_bad, env = run(np.ones(6))       # drifts until it fails
+    assert info_bad["failed"]
+    decisions = int(np.ceil(env.total_stream_steps / env.every))
+    # ending early never pays: the failing decision is charged at least the floor for
+    # itself and for every decision it skipped (finishing at the floor is never worse)
+    assert last <= -rl_env.SHAPED_STEP_FLOOR * (decisions - n_bad + 1)

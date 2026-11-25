@@ -23,7 +23,7 @@ def short_ref():
 def test_training_and_harness_match_observations_rollout_and_cost(short_ref, noise, cost):
     actions = np.array([[1.5, -1.5, .1, -.2, .3, -.4],
                         [-.2, .1, -.5, .4, -.3, .2], [.05] * 6])
-    training = URTrackingEnv(plant=NOMINAL, randomize=False, sensor_noise_std=noise, cost=cost)
+    training = URTrackingEnv(plant=NOMINAL, randomize=False, sensor_noise_std=noise, cost=cost, reward_mode="exact")
     obs, _ = training.reset(seed=0, options={"reference": short_ref, "sim_seed": 123})
     observations, states, torques, commands, intervals = [], [], [], [], []
     original_step = training.sim._stream_step
@@ -81,7 +81,7 @@ def test_training_and_harness_match_observations_rollout_and_cost(short_ref, noi
 
 @pytest.mark.parametrize("invalid", [np.nan, np.inf, -np.inf])
 def test_invalid_action_is_finite_terminal_failure_in_both_paths(short_ref, invalid):
-    training = URTrackingEnv(plant=NOMINAL, sensor_noise_std=0)
+    training = URTrackingEnv(plant=NOMINAL, sensor_noise_std=0, reward_mode="exact")
     training.reset(options={"reference": short_ref})
     obs, reward, terminated, truncated, info = training.step(np.full(6, invalid))
     assert terminated and not truncated and info["failed"]
@@ -105,7 +105,7 @@ def test_large_penalty_uses_requested_command_before_servo_clipping(short_ref):
     ref = dataclasses.replace(short_ref, qd=qd)
     rewards, states = [], []
     for weight in (0.0, 1000.0):
-        env = URTrackingEnv(plant=NOMINAL, sensor_noise_std=0, constraint_penalty_weight=weight)
+        env = URTrackingEnv(plant=NOMINAL, sensor_noise_std=0, constraint_penalty_weight=weight, reward_mode="exact")
         env.reset(seed=0, options={"reference": ref, "sim_seed": 123})
         _, reward, _, _, info = env.step(np.zeros(6))
         assert not info["failed"]

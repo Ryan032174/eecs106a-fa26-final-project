@@ -34,6 +34,12 @@ def _reference(speed: float, task: str = "figure8"):
     return TASKS[task](speed=speed)
 
 
+# "shaped" training reward (see URTrackingEnv.shaped_reward); same form as the Nov 20-23
+# reward that trained PPO to ~5-8 mm on the figure-8.
+SHAPED_STEP_FLOOR = 50.0   # per-decision floor (~0.22 m RMS) and per-decision failure charge
+SHAPED_VIOLATION = 1.0     # per MPC speed/acceleration constraint violation
+
+
 class URTrackingEnv(gym.Env):
     metadata = {"render_modes": []}
 
@@ -41,7 +47,8 @@ class URTrackingEnv(gym.Env):
                  plant: PlantParams | None = None, sensor_noise_std: float = MEASURED_JOINT_NOISE_STD,
                  seed: int | None = None, task: str = "figure8", cost: str = "position",
                  reward_scale: float = REWARD_SCALE,
-                 constraint_penalty_weight: float = DEFAULT_CONSTRAINT_PENALTY):
+                 constraint_penalty_weight: float = DEFAULT_CONSTRAINT_PENALTY,
+                 reward_mode: str = "shaped"):
         super().__init__()
         if task not in TASKS or cost not in ("position", "pose"):
             raise ValueError("unknown task or cost")
@@ -56,6 +63,9 @@ class URTrackingEnv(gym.Env):
         self.task, self.cost = task, cost
         self.ori_lever_m = 0.1 if cost == "pose" else 0.0
         self.reward_scale = reward_scale
+        if reward_mode not in ("shaped", "exact"):
+            raise ValueError("reward_mode must be 'shaped' or 'exact'")
+        self.reward_mode = reward_mode
         self.constraint_penalty_weight = constraint_penalty_weight
         self.every = int(round(STREAM_HZ / CONTROL_HZ))
         obs_dim = 6 * 5 + 6 * PREVIEW_H  # err, err_d, q, qd, prev action, preview
@@ -111,6 +121,23 @@ class URTrackingEnv(gym.Env):
         info = {"speed": float(speed), "plant": self.plant}
         return self._obs(), info
 
+    def shaped_reward(self, mean_cost: float, violations: int, failed: bool) -> float:
+        """Training reward in "shaped" mode: the same shared objective, rescaled so PPO can learn it.
+
+        The exact objective (reward_mode="exact") puts tracking (order 1e-2..1 per episode)
+        and failures (order 1e6) six or more orders of magnitude apart; PPO then only learns
+        "don't fail" (Nov 24 run: validation error rose 114 -> 140 mm). Here each 50 Hz
+        decision is charged 1e3 x its mean shared stream cost (m^2: 10 mm RMS -> -0.1),
+        floored at -SHAPED_STEP_FLOOR; each MPC-constraint violation costs
+        SHAPED_VIOLATION; a failure costs the floor for every decision left, so ending early
+        never pays. Checkpoints are still selected, and policies scored, on the exact
+        shared objective (metrics.ppo_episode_cost); info[] always carries the exact terms."""
+        reward = max(-1e3 * mean_cost, -SHAPED_STEP_FLOOR) - SHAPED_VIOLATION * violations
+        if failed:
+            remaining = max(0, int(np.ceil((self.total_stream_steps - self.stream_steps) / self.every)))
+            reward -= SHAPED_STEP_FLOOR * (remaining + 1)
+        return float(reward)
+
     def step(self, action):
         if self._done:
             raise RuntimeError("reset before stepping a completed episode")
@@ -149,7 +176,10 @@ class URTrackingEnv(gym.Env):
         failure_penalty = (failure_constraint_penalty(self.total_stream_steps, self.stream_steps,
                                                      STREAM_HZ, self.constraint_penalty_weight)
                            if failed else 0.0)
-        reward = -self.reward_scale * step_objective - penalty - failure_penalty
+        if self.reward_mode == "exact":
+            reward = -self.reward_scale * step_objective - penalty - failure_penalty
+        else:
+            reward = self.shaped_reward(interval_cost / count if count else 0.0, violations, failed)
         info = {"cost": interval_cost / count if count else 0.0,
                 "constraint_penalty": penalty, "failure_constraint_penalty": failure_penalty,
                 "speed_constraint_count": int(np.count_nonzero(report.speed)) if report is not None else 0,
