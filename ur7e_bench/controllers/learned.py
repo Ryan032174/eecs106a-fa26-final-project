@@ -52,10 +52,13 @@ class PolicyController(Controller):
         return velocity_command(a, obs.t, ref)
 
 
+RESIDUAL_SCALE = 0.05   # rad/s per unit action: corrections to a sub-mm controller are small (plain PPO: 0.5)
+
+
 class ResidualPolicyController(PolicyController):
     """Residual RL: a tuned classical velocity controller plus a learned correction.
 
-    Command = limiter(base(obs) + ACTION_SCALE * a), with a decided at 50 Hz (held between
+    Command = limiter(base(obs) + scale * a), with a decided at 50 Hz (held between
     decisions) and the base running at its own rate. The final command goes through the
     same ServoLimiter every velocity controller uses, and the base's own observer is told
     the command actually sent. Features are the v1 90-dimensional observation, built
@@ -66,7 +69,7 @@ class ResidualPolicyController(PolicyController):
     """
 
     def __init__(self, base: Controller, policy=None, name: str = "PPO residual", obs_mean=None, obs_var=None,
-                 clip_obs: float = 10.0, eps: float = 1e-8):
+                 clip_obs: float = 10.0, eps: float = 1e-8, scale: float = RESIDUAL_SCALE):
         super().__init__(policy, name=name, obs_mean=obs_mean, obs_var=obs_var, clip_obs=clip_obs, eps=eps,
                          interface="v1")
         if getattr(base, "output", "velocity") != "velocity":
@@ -77,6 +80,7 @@ class ResidualPolicyController(PolicyController):
         if abs(ratio - round(ratio)) > 1e-9 or ratio < 1:
             raise ValueError(f"base rate {self.rate_hz} Hz must be a multiple of the {CONTROL_HZ} Hz decision rate")
         self.decide_every = int(round(ratio))
+        self.scale = float(scale)
         self.limiter = ServoLimiter()
         self.external_action = None
 
@@ -116,7 +120,7 @@ class ResidualPolicyController(PolicyController):
             self.held = np.asarray(a, float)
             self.prev_action = self.held
         self.calls += 1
-        u = self.limiter.apply(np.asarray(self.base.act(obs, ref), float) + ACTION_SCALE * self.held, obs.qd)
+        u = self.limiter.apply(np.asarray(self.base.act(obs, ref), float) + self.scale * self.held, obs.qd)
         base_limiter = getattr(self.base, "limiter", None)
         if base_limiter is not None and getattr(base_limiter, "u_prev", None) is not None:
             base_limiter.u_prev = u.copy()   # the base's offset observer must see the command actually sent
@@ -166,7 +170,8 @@ def load_ppo(seed: int = 0, results_dir=None, name: str = "PPO", *,
         from .factory import make_controller
         base = make_controller(config["residual_base"], config["residual_base_params"])
         controller = ResidualPolicyController(base, model, name=name, obs_mean=vn.obs_rms.mean,
-                                              obs_var=vn.obs_rms.var, clip_obs=vn.clip_obs, eps=vn.epsilon)
+                                              obs_var=vn.obs_rms.var, clip_obs=vn.clip_obs, eps=vn.epsilon,
+                                              scale=config.get("residual_scale", 0.5))
     else:
         controller = PolicyController(model, name=name, obs_mean=vn.obs_rms.mean, obs_var=vn.obs_rms.var,
                                       clip_obs=vn.clip_obs, eps=vn.epsilon, interface=interface)

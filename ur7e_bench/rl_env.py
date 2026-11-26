@@ -61,7 +61,8 @@ class URTrackingEnv(gym.Env):
                  reward_scale: float = REWARD_SCALE,
                  constraint_penalty_weight: float = DEFAULT_CONSTRAINT_PENALTY,
                  reward_mode: str = "shaped", interface: str = "v1",
-                 residual_base: str | None = None, residual_params: dict | None = None):
+                 residual_base: str | None = None, residual_params: dict | None = None,
+                 residual_scale: float | None = None):
         super().__init__()
         if task not in TASKS or cost not in ("position", "pose"):
             raise ValueError("unknown task or cost")
@@ -84,6 +85,7 @@ class URTrackingEnv(gym.Env):
         # Residual RL: the policy adds a correction to a tuned classical controller
         # (controllers.learned.ResidualPolicyController; same object at evaluation).
         self.residual_base, self.residual_params = residual_base, dict(residual_params or {})
+        self.residual_scale = residual_scale
         if residual_base is not None and interface != "v1":
             raise ValueError("residual RL uses the v1 observation at 50 Hz decisions")
         spec = interface_spec(interface)
@@ -142,7 +144,8 @@ class URTrackingEnv(gym.Env):
         if self.residual_base is not None:
             from .controllers.factory import make_controller
             from .controllers.learned import ResidualPolicyController
-            self.residual = ResidualPolicyController(make_controller(self.residual_base, self.residual_params))
+            kw = {} if self.residual_scale is None else {"scale": self.residual_scale}
+            self.residual = ResidualPolicyController(make_controller(self.residual_base, self.residual_params), **kw)
             self.residual.reset(self.ref)
             self.base_every = int(round(STREAM_HZ / self.residual.rate_hz))
             self.constraint_monitor = VelocityConstraintMonitor(rate_hz=self.residual.rate_hz)
