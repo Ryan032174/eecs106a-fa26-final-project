@@ -13,7 +13,13 @@ and a three-term PID with a clamped integrator closes the loop around it:
 
     qd_cmd = qd_ff + Kp (q_ref - q) + Ki I + Kd (qd_ref - qd),  I in [-I_max, I_max]
 
-followed by the command clamps |qd_cmd| <= v_max and |d qd_cmd / dt| <= a_max.
+followed by the command clamps |qd_cmd| <= v_max and the servo-acceleration clamp
+|wv (qd_cmd + delta - qd)| <= a_max: the same speed and acceleration inequalities MPC
+enforces (constraints.velocity_constraints), with delta from the same nominal
+input-offset observer MPC and the shared constraint monitor use (exposed as
+`delta`, so the monitor checks exactly what the controller enforced). This is
+the velocity-servo form of Mihir's A_MAX rate limiter: a clamp on |d qd_cmd/dt|
+would not bound the acceleration the servo is asked for.
 
 (Td, tau_s, g) are the NOMINAL servo parameters of the shared simulator
 (constraints.SERVO_BANDWIDTH, env.SERVO_DELAY_STEPS, unit gain): the controller never
@@ -26,6 +32,8 @@ from __future__ import annotations
 import numpy as np
 
 from ..constraints import SERVO_ACC_LIMIT, SERVO_BANDWIDTH, VELOCITY_CMD_LIMIT
+
+ACC_MARGIN = 0.98      # stay just inside the acceleration bound (measurement noise)
 from .base import Controller
 
 STREAM_DT = 0.002      # 500 Hz command stream (env.STREAM_HZ)
@@ -46,12 +54,26 @@ class VelocityModelFF(Controller):
         self.tau_s = 1.0 / SERVO_BANDWIDTH if tau_s is None else float(tau_s)
         self.gain = float(gain)
         self.v_max, self.a_max = float(v_max), float(a_max)
+        self.wv = SERVO_BANDWIDTH        # nominal servo bandwidth (for the clamp and observer)
+        self.dist_gain = 0.2             # input-offset observer gain (MPC's default)
         self.name = name
 
     def reset(self, ref):
         self.dt = 1.0 / self.rate_hz
         self.integ = np.zeros(6)
         self.u_prev = None
+        self.v_prev = None
+        self.delta = np.zeros(6)
+        self._a = float(np.exp(-self.wv * self.dt))
+        self._b = 1.0 - self._a
+
+    def _update_offset(self, v):
+        """Nominal input-offset observer, identical to constraints.VelocityConstraintMonitor."""
+        if self.v_prev is not None:
+            predicted = self._a * self.v_prev + self._b * (self.u_prev + self.delta)
+            self.delta = np.clip(self.delta + self.dist_gain * (v - predicted) / self._b,
+                                 -VELOCITY_CMD_LIMIT, VELOCITY_CMD_LIMIT)
+        self.v_prev = np.asarray(v, float).copy()
 
     def act(self, obs, ref):
         q_r, qd_r, _ = ref.at(obs.t)
@@ -60,9 +82,9 @@ class VelocityModelFF(Controller):
         e, ed = q_r - obs.q, qd_r - obs.qd
         self.integ = np.clip(self.integ + e * self.dt, -self.i_limit, self.i_limit)
         u = ff + self.kp * e + self.ki * self.integ + self.kd * ed
+        self._update_offset(obs.qd)
+        band = ACC_MARGIN * self.a_max / self.wv          # |u + delta - v| <= band
+        u = np.clip(u, obs.qd - self.delta - band, obs.qd - self.delta + band)
         u = np.clip(u, -self.v_max, self.v_max)
-        if self.u_prev is not None:
-            step = self.a_max * self.dt
-            u = self.u_prev + np.clip(u - self.u_prev, -step, step)
-        self.u_prev = u
+        self.u_prev = u.copy()
         return u

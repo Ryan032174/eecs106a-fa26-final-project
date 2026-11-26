@@ -850,15 +850,11 @@ def test_model_feedforward_beats_plain_feedforward_with_the_same_gains():
         VelocityModelFF(kp=5.0, ki=0.0, kd=0.0), ref)
     assert not plain.failed and not model.failed
     assert tracking_metrics(model)["ee_rmse_mm"] < 0.7 * tracking_metrics(plain)["ee_rmse_mm"]
-    # command clamps: |u| <= v_max and |du| <= a_max dt, even for a huge error
-    from types import SimpleNamespace
-    c = VelocityModelFF(kp=1e4, ki=0.0)
-    c.reset(ref)
-    obs = SimpleNamespace(t=0.5, q=ref.q[0] + 1.0, qd=np.zeros(6))
-    u1 = c.act(obs, ref)
-    u2 = c.act(SimpleNamespace(t=0.502, q=ref.q[0] - 1.0, qd=np.zeros(6)), ref)
-    assert np.abs(u1).max() <= c.v_max + 1e-12
-    assert np.abs(u2 - u1).max() <= c.a_max * c.dt + 1e-12
+    # clamps: even with huge gains, no speed or servo-acceleration violation is ever
+    # counted by the shared constraint monitor (same inequalities as MPC)
+    aggressive = UREnv(plant=NOMINAL, mode="velocity", seed=0).run(
+        VelocityModelFF(kp=300.0, ki=50.0, kd=2.0), wrist_sweep(speed=1.0))
+    assert not aggressive.constraint_speed.any() and not aggressive.constraint_acceleration.any()
 
 
 def test_ctc_integral_term_removes_payload_offset():
