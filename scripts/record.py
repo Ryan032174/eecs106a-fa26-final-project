@@ -34,7 +34,25 @@ from ur7e_bench.metrics import tracking_metrics  # noqa: E402
 from ur7e_bench.references import TASKS  # noqa: E402
 
 
-def render_rollout(env, r, width, height, fps, magnify, slowmo):
+def auto_camera(path, azimuth=None, elevation=None, distance=None):
+    """Look at the path face-on (along its plane's normal, from outside the robot), framed tightly."""
+    import mujoco
+    center = path.mean(axis=0)
+    _, _, vt = np.linalg.svd(path - center, full_matrices=False)
+    normal = vt[-1]                                   # direction of least spread = plane normal
+    if normal @ (center - np.array([0.0, 0.0, center[2]])) < 0:
+        normal = -normal                              # camera on the side away from the base axis
+    forward = -normal                                 # camera looks toward the path
+    cam = mujoco.MjvCamera()
+    cam.lookat[:] = center
+    cam.azimuth = np.degrees(np.arctan2(forward[1], forward[0])) if azimuth is None else azimuth
+    cam.elevation = float(np.clip(np.degrees(np.arcsin(forward[2])), -60, 30)) if elevation is None else elevation
+    extent = float(np.ptp(path, axis=0).max())
+    cam.distance = max(0.3, 3.2 * extent) if distance is None else distance
+    return cam
+
+
+def render_rollout(env, r, width, height, fps, magnify, slowmo, cam=None):
     """Frames (H, W, 3) of one rollout and the matching sample indices."""
     import mujoco
     actual = r.tcp_ref + magnify * (r.tcp - r.tcp_ref)
@@ -42,9 +60,7 @@ def render_rollout(env, r, width, height, fps, magnify, slowmo):
     dt = float(np.median(np.diff(r.t)))
     stride = max(1, int(round(1.0 / (fps * dt * slowmo))))
     idx = list(range(0, len(r.t), stride))
-    cam = mujoco.MjvCamera()
-    cam.lookat[:] = 0.6 * r.tcp_ref.mean(axis=0) + 0.4 * np.array([0.0, 0.0, 0.4])   # path, with the arm in view
-    cam.distance, cam.azimuth, cam.elevation = 1.15, 150.0, -18.0
+    cam = cam or auto_camera(r.tcp_ref)
     frames = []
     with mujoco.Renderer(env.model, height, width) as renderer:
         for k in idx:
@@ -92,6 +108,10 @@ def main():
     ap.add_argument("--fps", type=int, default=25)
     ap.add_argument("--width", type=int, default=640, help="width of each controller's panel")
     ap.add_argument("--height", type=int, default=480)
+    ap.add_argument("--wide", action="store_true", help="show the whole arm instead of framing the path")
+    ap.add_argument("--azimuth", type=float, help="camera azimuth, deg (default: face-on to the path)")
+    ap.add_argument("--elevation", type=float, help="camera elevation, deg")
+    ap.add_argument("--distance", type=float, help="camera distance, m")
     ap.add_argument("--out", help="file name without extension (default from the settings)")
     args = ap.parse_args()
 
@@ -111,7 +131,9 @@ def main():
         status = f"FAILED at {r.t[-1]:.2f} s ({r.failure_reason})" if r.failed else \
             f"RMSE {m['ee_rmse_mm']:.2f} mm, {m.get('ori_rms_deg', float('nan')):.2f} deg"
         print(f"{name}: {status}")
-        frames, idx = render_rollout(env, r, args.width, args.height, args.fps, args.magnify, args.slowmo)
+        cam = auto_camera(r.tcp_ref, args.azimuth, args.elevation,
+                          args.distance if args.distance else (1.6 if args.wide else None))
+        frames, idx = render_rollout(env, r, args.width, args.height, args.fps, args.magnify, args.slowmo, cam)
         err_mm = 1e3 * np.linalg.norm(r.tcp - r.tcp_ref, axis=1)   # L2 position error per sample
         title = f"{name}" + (f"  (path error drawn x{args.magnify:g})" if args.magnify != 1 else "")
         frames = [caption(f, [title, f"error (L2) {err_mm[k]:.2f} mm", status]) for f, k in zip(frames, idx)]
