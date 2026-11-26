@@ -867,3 +867,18 @@ def test_ctc_integral_term_removes_payload_offset():
     pid = UREnv(plant=plant, mode="torque", seed=0).run(ComputedTorque(wn=20.0, zeta=1.0, ki_frac=0.5,
                                                                      i_limit=0.05), ref)
     assert tracking_metrics(pid)["ee_rmse_mm"] < tracking_metrics(pd)["ee_rmse_mm"]
+
+
+def test_velocity_pids_get_the_shared_servo_limiter():
+    """VelPID+FF and PID+g run behind the same speed/servo-acceleration box MPC enforces:
+    even aggressive gains never trigger the shared constraint monitor."""
+    from ur7e_bench.controllers.factory import make_controller
+    from ur7e_bench.controllers.limiter import Limited
+    ref = wrist_sweep(speed=1.0)
+    for name, p in (("VelPID+FF (feasible ref)", dict(kp=300.0, ki=50.0)),
+                    ("PID+g (feasible ref)", dict(kp=300.0, ki=50.0, kd=2.0))):
+        ctrl = make_controller(name, p)
+        assert isinstance(ctrl, Limited) and ctrl.name == name
+        r = UREnv(plant=NOMINAL, mode="velocity", seed=0).run(ctrl, ref)
+        assert not r.constraint_speed.any() and not r.constraint_acceleration.any()
+    assert not isinstance(make_controller("PID+g", {}, mode="torque"), Limited)

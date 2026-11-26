@@ -102,8 +102,10 @@ def _tpid_params(tr):
 def _ctc_params(tr):
     # integral term added Nov 25 (PD-only CTC left a steady offset under model error)
     return dict(wn=tr.suggest_float("wn", 0.5, 300, log=True), zeta=tr.suggest_float("zeta", 0.05, 3.0),
-                ki_frac=tr.suggest_float("ki_frac", 0.0, 2.0),
-                i_limit=tr.suggest_float("i_limit", 1e-3, 1.0, log=True))
+                # error dynamics s^3 + 2 zeta wn s^2 + wn^2 s + ki_frac wn^3: stable iff ki_frac < 2 zeta,
+                # so with zeta <= 3 the useful range ends at 6 (widened Nov 25: 2 was hit)
+                ki_frac=tr.suggest_float("ki_frac", 0.0, 8.0),
+                i_limit=tr.suggest_float("i_limit", 1e-3, 10.0, log=True))
 
 
 def _modelff_params(tr):

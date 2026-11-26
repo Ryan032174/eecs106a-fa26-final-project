@@ -32,9 +32,8 @@ from __future__ import annotations
 import numpy as np
 
 from ..constraints import SERVO_ACC_LIMIT, SERVO_BANDWIDTH, VELOCITY_CMD_LIMIT
-
-ACC_MARGIN = 0.98      # stay just inside the acceleration bound (measurement noise)
 from .base import Controller
+from .limiter import ServoLimiter
 
 STREAM_DT = 0.002      # 500 Hz command stream (env.STREAM_HZ)
 NOMINAL_DELAY_STEPS = 2  # env.SERVO_DELAY_STEPS (4 ms)
@@ -54,26 +53,18 @@ class VelocityModelFF(Controller):
         self.tau_s = 1.0 / SERVO_BANDWIDTH if tau_s is None else float(tau_s)
         self.gain = float(gain)
         self.v_max, self.a_max = float(v_max), float(a_max)
-        self.wv = SERVO_BANDWIDTH        # nominal servo bandwidth (for the clamp and observer)
-        self.dist_gain = 0.2             # input-offset observer gain (MPC's default)
+        self.limiter = ServoLimiter(v_max=self.v_max, a_max=self.a_max)  # shared with VelPID+FF/PID+g
         self.name = name
 
     def reset(self, ref):
         self.dt = 1.0 / self.rate_hz
         self.integ = np.zeros(6)
-        self.u_prev = None
-        self.v_prev = None
-        self.delta = np.zeros(6)
-        self._a = float(np.exp(-self.wv * self.dt))
-        self._b = 1.0 - self._a
+        self.limiter.reset(self.rate_hz)
 
-    def _update_offset(self, v):
-        """Nominal input-offset observer, identical to constraints.VelocityConstraintMonitor."""
-        if self.v_prev is not None:
-            predicted = self._a * self.v_prev + self._b * (self.u_prev + self.delta)
-            self.delta = np.clip(self.delta + self.dist_gain * (v - predicted) / self._b,
-                                 -VELOCITY_CMD_LIMIT, VELOCITY_CMD_LIMIT)
-        self.v_prev = np.asarray(v, float).copy()
+    @property
+    def delta(self):
+        """Input-offset estimate the limiter enforced against (read by UREnv's monitor)."""
+        return self.limiter.delta
 
     def act(self, obs, ref):
         q_r, qd_r, _ = ref.at(obs.t)
@@ -82,9 +73,4 @@ class VelocityModelFF(Controller):
         e, ed = q_r - obs.q, qd_r - obs.qd
         self.integ = np.clip(self.integ + e * self.dt, -self.i_limit, self.i_limit)
         u = ff + self.kp * e + self.ki * self.integ + self.kd * ed
-        self._update_offset(obs.qd)
-        band = ACC_MARGIN * self.a_max / self.wv          # |u + delta - v| <= band
-        u = np.clip(u, obs.qd - self.delta - band, obs.qd - self.delta + band)
-        u = np.clip(u, -self.v_max, self.v_max)
-        self.u_prev = u.copy()
-        return u
+        return self.limiter.apply(u, obs.qd)

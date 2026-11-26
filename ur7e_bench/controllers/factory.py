@@ -4,6 +4,9 @@ Velocity interface (mode="velocity", the hardware path) names:
 * "VelPID+FF", "PID+g", "MPC", "NMPC" - track the task's own joint reference (IK of the path).
   PID+g is the Lab 7 joint PID with derivative term and bounded integral (pid_gravity.py);
   PID+ModelFF adds delay preview and servo-lag inversion to the feedforward (model_ff.py).
+* VelPID+FF and PID+g run behind the shared servo limiter (limiter.Limited), the same
+  speed/servo-acceleration box MPC's QP enforces, so all velocity controllers face the
+  shared constraints on equal terms.
 * "VelPID+FF (feasible ref)", "PID+g (feasible ref)", "MPC (feasible ref)" - the same controllers tracking a
   joint reference re-planned offline to respect joint speed/acceleration limits
   (references.feasible_joint_reference). This is the standard way to apply a
@@ -29,6 +32,7 @@ from .base import Controller
 from .classical import VelocityPIDFeedforward
 from .mpc import VelocityMPC
 from .classical import ComputedTorque, PIDFeedforward
+from .limiter import Limited
 from .model_ff import VelocityModelFF
 from .nmpc import TaskSpaceNMPC
 from .pid_gravity import TorquePIDGravity, VelocityPIDGravity
@@ -44,6 +48,10 @@ TORQUE_CLASSES = {"PID+FF": PIDFeedforward, "PID+g": TorquePIDGravity, "CTC": Co
                   "MPC": TorqueMPC, "NMPC": TorqueNMPC}
 TORQUE_NAMES = ["PID+FF", "PID+g", "CTC", "MPC", "NMPC", "PID+FF" + FEASIBLE, "PID+g" + FEASIBLE,
                 "CTC" + FEASIBLE, "MPC" + FEASIBLE]
+# Velocity PIDs get the shared servo limiter (limiter.py): the same speed/acceleration box
+# MPC's QP enforces. PID+ModelFF has the identical limiter built in; MPC/NMPC constrain
+# their own commands.
+LIMITED = ("VelPID+FF", "PID+g")
 MODES = {"velocity": (CLASSES, NAMES), "torque": (TORQUE_CLASSES, TORQUE_NAMES)}
 
 _PLAN_CACHE: dict = {}
@@ -100,4 +108,8 @@ def make_controller(name: str, params: dict, mode: str = "velocity") -> Controll
         p["rate_hz"] = float(p["rate_hz"])
         p["horizon"] = int(round(PREVIEW_S * p["rate_hz"]))
     ctrl = classes[base](**p)
-    return FeasibleReference(ctrl, w_ori) if name.endswith(FEASIBLE) else ctrl
+    if name.endswith(FEASIBLE):
+        ctrl = FeasibleReference(ctrl, w_ori)
+    if mode == "velocity" and base in LIMITED:
+        ctrl = Limited(ctrl)
+    return ctrl
