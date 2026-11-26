@@ -14,6 +14,9 @@ results/ppo_*
 *.pt
 *.pth
 *.ckpt
+sac/logs/
+sac/models/**
+!sac/models/.gitkeep
 
 # Editors / OS
 .vscode/

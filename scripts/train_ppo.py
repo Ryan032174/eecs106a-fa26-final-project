@@ -3,8 +3,9 @@
 Usage: python scripts/train_ppo.py --steps 1000000 --envs 8 --seeds 0 1 2
 Install requirements-ppo.txt first. See docs/PPO_BENCHMARK.md for the protocol.
 
-Raw return is negative scaled benchmark cost plus large MPC-constraint penalties.
-VecNormalize normalizes observations ONLY. Every saved
+The default is direct-velocity, model-free PPO with dense tracking rewards.
+Legacy benchmark and explicitly hybrid modes remain available for old experiments.
+Fixed physical input scales are used for pure PPO; rewards can be normalized. Every saved
 policy has its own normalization snapshot and checksums. Checkpoints are selected
 on a fixed, separate validation bank, never the held-out evaluation plants.
 """
@@ -31,11 +32,14 @@ from ur7e_bench.constraints import DEFAULT_CONSTRAINT_PENALTY
 
 
 def make_env(rank: int, seed: int, task="figure8", cost="position",
-             constraint_penalty_weight=DEFAULT_CONSTRAINT_PENALTY):
+             constraint_penalty_weight=DEFAULT_CONSTRAINT_PENALTY,
+             control_config=None, reward_profile="benchmark", reset_config=None):
     def _init():
         from ur7e_bench.rl_env import URTrackingEnv
         return URTrackingEnv(seed=seed * 1000 + rank, task=task, cost=cost,
-                             constraint_penalty_weight=constraint_penalty_weight)
+                             constraint_penalty_weight=constraint_penalty_weight,
+                             control_config=control_config, reward_profile=reward_profile,
+                             **(reset_config or {}))
     return _init
 
 
@@ -48,12 +52,31 @@ def parse_args(argv=None):
     seeds.add_argument("--seeds", type=int, nargs="+")
     ap.add_argument("--task", choices=("circle", "figure8", "wrist"), default="figure8")
     ap.add_argument("--cost", choices=("position", "pose"), default="position")
-    ap.add_argument("--rollout-steps", type=int, default=1024)
-    ap.add_argument("--batch-size", type=int, default=1024)
+    ap.add_argument("--rollout-steps", type=int, default=250)
+    ap.add_argument("--batch-size", type=int, default=500)
     ap.add_argument("--eval-every", type=int, default=100_000)
     ap.add_argument("--validation-conditions", type=int, default=6)
     ap.add_argument("--validation-seed", type=int, default=20_000)
     ap.add_argument("--torch-threads", type=int, default=1)
+    ap.add_argument("--normalize-reward", action=argparse.BooleanOptionalAction, default=None,
+                    help="normalize training returns without changing raw reward metrics or clipping rewards")
+    ap.add_argument("--log-std-init", type=float, default=None,
+                    help="initial log standard deviation of the Gaussian policy")
+    ap.add_argument("--control-mode", choices=("pure_ppo", "legacy", "pi_residual_v2"), default="pure_ppo")
+    ap.add_argument("--reward-profile", choices=("benchmark", "tracking-mm-v2", "tracking-v3"))
+    ap.add_argument("--velocity-scale", type=float,
+                    help="pure PPO full-command scale in rad/s (circle: 1, other tasks: pi)")
+    ap.add_argument("--episode-steps", type=int,
+                    help="training fragment length (pure PPO: 128; full reference otherwise)")
+    ap.add_argument("--random-start-probability", type=float)
+    ap.add_argument("--initial-error-std", type=float,
+                    help="joint reset perturbation in rad, only at randomized training starts")
+    ap.add_argument("--plant-refresh-episodes", type=int,
+                    help="reuse a compiled plant across training resets (pure PPO: 8; legacy: 1)")
+    ap.add_argument("--learning-rate", type=float, default=3e-4)
+    ap.add_argument("--learning-rate-final", type=float,
+                    help="linear annealing endpoint (pure PPO: 3e-5; constant otherwise)")
+    ap.add_argument("--zero-init-actor", action="store_true")
     ap.add_argument("--out-dir", type=pathlib.Path, default=ROOT / "results")
     ap.add_argument("--tensorboard-dir", type=pathlib.Path,
                     help="event root (default: out-dir/tensorboard), one subdirectory per seed")
@@ -62,6 +85,25 @@ def parse_args(argv=None):
                     help="negative reward per violating joint/constraint per 20 ms (0 disables)")
     ap.add_argument("--check-only", action="store_true", help="check dependencies and reference rollouts; do not train")
     args = ap.parse_args(argv)
+    pure = args.control_mode == "pure_ppo"
+    if args.reward_profile is None:
+        args.reward_profile = "tracking-v3" if pure else "benchmark"
+    if args.normalize_reward is None:
+        args.normalize_reward = pure
+    if args.log_std_init is None:
+        args.log_std_init = -1.8 if pure else -1.0
+    if args.velocity_scale is None:
+        args.velocity_scale = 1.0 if args.task == "circle" else math.pi
+    if args.episode_steps is None and pure:
+        args.episode_steps = 128
+    if args.random_start_probability is None:
+        args.random_start_probability = 0.8 if pure else 0.0
+    if args.initial_error_std is None:
+        args.initial_error_std = 0.015 if pure else 0.0
+    if args.plant_refresh_episodes is None:
+        args.plant_refresh_episodes = 8 if pure else 1
+    if args.learning_rate_final is None:
+        args.learning_rate_final = 3e-5 if pure else args.learning_rate
     for key in ("steps", "envs", "rollout_steps", "batch_size", "eval_every",
                 "validation_conditions", "torch_threads"):
         if getattr(args, key) <= 0:
@@ -78,6 +120,22 @@ def parse_args(argv=None):
         ap.error("training seeds must be distinct")
     if not math.isfinite(args.constraint_penalty) or args.constraint_penalty < 0:
         ap.error("--constraint-penalty must be finite and nonnegative")
+    if not math.isfinite(args.log_std_init):
+        ap.error("--log-std-init must be finite")
+    if not math.isfinite(args.learning_rate) or args.learning_rate <= 0:
+        ap.error("--learning-rate must be positive and finite")
+    if not math.isfinite(args.learning_rate_final) or not 0 < args.learning_rate_final <= args.learning_rate:
+        ap.error("--learning-rate-final must be positive and no larger than --learning-rate")
+    if not math.isfinite(args.velocity_scale) or not 0 < args.velocity_scale <= math.pi:
+        ap.error("--velocity-scale must be in (0, pi]")
+    if args.episode_steps is not None and args.episode_steps <= 0:
+        ap.error("--episode-steps must be positive")
+    if not math.isfinite(args.random_start_probability) or not 0 <= args.random_start_probability <= 1:
+        ap.error("--random-start-probability must be between zero and one")
+    if not math.isfinite(args.initial_error_std) or args.initial_error_std < 0:
+        ap.error("--initial-error-std must be finite and nonnegative")
+    if args.plant_refresh_episodes <= 0:
+        ap.error("--plant-refresh-episodes must be positive")
     return args
 
 
@@ -132,13 +190,26 @@ def experiment_config(args, seed):
     paths = [*ROOT.glob("ur7e_bench/**/*.py"), *ROOT.glob("scripts/*.py"), *ROOT.glob("scripts/*.sh"),
              *ROOT.glob("models/**/*.xml"), *ROOT.glob("models/**/*.stl"), ROOT / "requirements.txt",
              ROOT / "requirements-ppo.txt"]
-    ppo = dict(n_steps=args.rollout_steps, batch_size=args.batch_size, learning_rate=3e-4,
-               gamma=1.0, gae_lambda=0.95, ent_coef=0.0, clip_range=0.2, target_kl=0.02,
+    from ur7e_bench.policy_interface import TrackingCommand
+    pure = args.control_mode == "pure_ppo"
+    control_config = TrackingCommand(dict(mode=args.control_mode, **(
+        {"velocity_scale": args.velocity_scale} if pure else {}))).config
+    ppo = dict(n_steps=args.rollout_steps, batch_size=args.batch_size, learning_rate=args.learning_rate,
+               gamma=0.98 if pure else 1.0, gae_lambda=0.95, ent_coef=0.0, clip_range=0.2, target_kl=0.02,
                n_epochs=10, vf_coef=0.5, max_grad_norm=0.5, normalize_advantage=True,
-               policy_kwargs=dict(net_arch=dict(pi=[256, 256], vf=[256, 256]), log_std_init=-1.0))
+               policy_kwargs=dict(net_arch=dict(pi=[128, 128] if pure else [256, 256],
+                                                vf=[128, 128] if pure else [256, 256]),
+                                  log_std_init=args.log_std_init))
     conditions = training_conditions(args.validation_conditions, seed=args.validation_seed)
     config = dict(
         cost_protocol=COST_PROTOCOL, task=args.task, cost=args.cost, mode="velocity", seed=seed,
+        control_config=control_config, reward_profile=args.reward_profile, zero_init_actor=args.zero_init_actor,
+        algorithm="PPO", pure_ppo=pure,
+        training_reset=dict(episode_steps=args.episode_steps,
+                            random_start_probability=args.random_start_probability,
+                            initial_error_std=args.initial_error_std,
+                            plant_refresh_episodes=args.plant_refresh_episodes),
+        learning_rate_final=args.learning_rate_final,
         constraint_protocol=CONSTRAINT_PROTOCOL, constraint_penalty_weight=args.constraint_penalty,
         constraint_tolerances=dict(speed_rad_s=SPEED_TOLERANCE, acceleration_rad_s2=ACCELERATION_TOLERANCE),
         constraint_penalty_interval_s=PENALTY_INTERVAL_S, constraint_offset_observer_gain=0.2,
@@ -146,12 +217,16 @@ def experiment_config(args, seed):
         trajectory_config=CIRCLE_CONFIG if args.task == "circle" else {"task": args.task},
         requested_transitions=args.steps, envs=args.envs, environment_seeds=[seed * 1000 + i for i in range(args.envs)],
         rate_hz=CONTROL_HZ, stream_hz=STREAM_HZ, physics_dt=PHYSICS_DT,
-        observation_dim=90, observation_order=["q_ref-q", "qd_ref-qd", "q", "qd", "future_q-q", "previous_action"],
-        preview_horizon=PREVIEW_H, preview_dt=1 / CONTROL_HZ, action_dim=6, action_scale=ACTION_SCALE,
-        command_hold="full command including feedforward", sensor_noise_std=1e-4,
+        observation_dim=90,
+        observation_order=(["(q_ref-q)/0.05", "qd_ref", "q/pi", "qd", "(future_q-q_ref)/0.05", "previous_action"]
+                           if pure else ["q_ref-q", "qd_ref-qd", "q", "qd", "future_q-q", "previous_action"]),
+        preview_horizon=PREVIEW_H, preview_dt=1 / CONTROL_HZ, action_dim=6,
+        action_scale=control_config.get("velocity_scale", control_config.get("residual_scale", ACTION_SCALE)),
+        command_hold="full direct PPO command" if pure else "full command including feedforward", sensor_noise_std=1e-4,
         weights=dict(w_tau=W_TAU, w_dtau=W_DTAU, ori_lever_m=0.1 if args.cost == "pose" else 0.0),
-        reward_scale=REWARD_SCALE, norm_obs=True, norm_reward=False, clip_obs=10.0,
-        termination="natural completion and failure are terminal; truncated=False",
+        reward_scale=REWARD_SCALE, norm_obs=not pure, norm_reward=args.normalize_reward, clip_obs=10.0,
+        reward_clipping="disabled",
+        termination="natural completion and failure terminal; training fragment time limits truncated",
         failure_policy=dict(joint_error_rad=UNSAFE_JOINT_ERR, max_stream_cost=MAX_STREAM_COST,
                             failure_cost=FAILURE_COST, benchmark_failure_cost="infinity"),
         servo=dict(bandwidth=SERVO_BANDWIDTH, delay_steps=SERVO_DELAY_STEPS, accel_limit=SERVO_ACC_LIMIT),
@@ -159,7 +234,8 @@ def experiment_config(args, seed):
                                    payload_kg=PAYLOAD_RANGE_KG, friction_scale=FRICTION_SCALE),
         validation_seed=args.validation_seed, validation_noise_seeds=[30_000 + i for i in range(len(conditions))],
         validation_conditions=[dict(plant=p, speed=s) for p, s in conditions],
-        selection="fewest validation failures, then lowest mean ppo_episode_cost (negative raw return)",
+        selection=("fewest failures, then mean squared TCP RMSE" if args.reward_profile != "benchmark" else
+                   "fewest validation failures, then lowest mean ppo_episode_cost (negative raw return)"),
         eval_every=args.eval_every, ppo=ppo, device="cpu", torch_threads=args.torch_threads,
         tensorboard_dir=str((args.tensorboard_dir or args.out_dir / "tensorboard") / f"ppo_seed{seed}"),
         log_interval_rollouts=1,
@@ -217,6 +293,7 @@ def make_callback(prefix, vecnorm, config, conditions, reference_factory=None):
                     self.failures += int(info["failed"])
                     self.logger.record_mean("safety/failure_rate", float(info["failed"]))
                     self.logger.record_mean("benchmark/ppo_episode_cost", info["ppo_episode_cost"])
+                    self.logger.record_mean("benchmark/learning_episode_return", info["learning_episode_return"])
                     if not info["failed"]:
                         self.logger.record_mean("benchmark/episode_cost_completed", info["episode_cost"])
             return True
@@ -228,9 +305,9 @@ def make_callback(prefix, vecnorm, config, conditions, reference_factory=None):
 
         def validate(self):
             t0 = time.perf_counter()
-            ctrl = PolicyController(self.model, obs_mean=vecnorm.obs_rms.mean.copy(),
-                                    obs_var=vecnorm.obs_rms.var.copy(), clip_obs=vecnorm.clip_obs,
-                                    eps=vecnorm.epsilon)
+            ctrl = PolicyController(self.model, obs_mean=vecnorm.obs_rms.mean.copy() if vecnorm.norm_obs else None,
+                                    obs_var=vecnorm.obs_rms.var.copy() if vecnorm.norm_obs else None, clip_obs=vecnorm.clip_obs,
+                                    eps=vecnorm.epsilon, control_config=config.get("control_config"))
             rows = []
             for env, ref, noise_seed in validation:
                 env.rng = np.random.default_rng(noise_seed)
@@ -245,7 +322,8 @@ def make_callback(prefix, vecnorm, config, conditions, reference_factory=None):
             failures = sum(int(row["failed"]) for row in rows)
             finite_cost = float(np.mean([row["training_episode_cost"] for row in rows]))
             augmented_cost = float(np.mean([row["ppo_episode_cost"] for row in rows]))
-            score = (failures, augmented_cost)
+            position_mse = float(np.mean([(row["ee_rmse_mm"] / 1000) ** 2 for row in rows]))
+            score = (failures, position_mse if config.get("reward_profile", "benchmark") != "benchmark" else augmented_cost)
             record = dict(transitions=self.num_timesteps, failures=failures, episodes=len(rows),
                           failure_rate=failures / len(rows),
                           episode_cost=float(np.mean([row["episode_cost"] for row in rows])),
@@ -254,6 +332,7 @@ def make_callback(prefix, vecnorm, config, conditions, reference_factory=None):
                           speed_constraint_count=sum(row["speed_constraint_count"] for row in rows),
                           acceleration_constraint_count=sum(row["acceleration_constraint_count"] for row in rows),
                           ee_rmse_mm=float(np.mean([row["ee_rmse_mm"] for row in rows])),
+                          position_mse_m2=position_mse,
                           wall_s=time.perf_counter() - self.started)
             for key, value in record.items():
                 if key != "transitions" and math.isfinite(value):
@@ -276,7 +355,7 @@ def make_callback(prefix, vecnorm, config, conditions, reference_factory=None):
             self.write_manifest()
             print(f"validation seed {config['seed']} step {self.num_timesteps}: "
                   f"failures={failures}/{len(rows)} cost={record['episode_cost']:.6g} "
-                  f"ppo_cost={augmented_cost:.6g}", flush=True)
+                  f"TCP_RMSE={record['ee_rmse_mm']:.3f}mm ppo_cost={augmented_cost:.6g}", flush=True)
 
         def write_manifest(self):
             wall = time.perf_counter() - self.started
@@ -311,6 +390,20 @@ def configure_training_logger(prefix, tensorboard_dir):
     return logger
 
 
+def snapshot_sources(prefix, config):
+    """Save text sources as JSON and binary model assets byte-for-byte."""
+    text_sources = {}
+    for rel in config["source_sha256"]:
+        source = ROOT / rel
+        if source.suffix == ".stl":
+            destination = prefix.with_name(prefix.name + "_source_assets") / rel
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            destination.write_bytes(source.read_bytes())
+        else:
+            text_sources[rel] = source.read_text(encoding="utf-8")
+    write_json(prefix.with_name(prefix.name + "_source.json"), text_sources)
+
+
 def train(args, seed):
     import torch
 
@@ -326,18 +419,26 @@ def train(args, seed):
     config["started_at_utc"] = datetime.now(timezone.utc).isoformat()
     diff = subprocess.run(["git", "diff", "--binary"], cwd=ROOT, text=True, capture_output=True)
     prefix.with_name(prefix.name + "_source.patch").write_text(diff.stdout, encoding="utf-8")
-    write_json(prefix.with_name(prefix.name + "_source.json"),
-               {rel: (ROOT / rel).read_text(encoding="utf-8") for rel in config["source_sha256"]})
+    snapshot_sources(prefix, config)
     prefix.with_name(prefix.name + "_requirements.txt").write_text(
         "\n".join(f"{name}=={version}" for name, version in sorted(config["packages"].items())) + "\n",
         encoding="utf-8")
-    venv = VecMonitor(SubprocVecEnv([make_env(i, seed, args.task, args.cost, args.constraint_penalty)
+    venv = VecMonitor(SubprocVecEnv([make_env(i, seed, args.task, args.cost, args.constraint_penalty,
+                                             config["control_config"], args.reward_profile, config["training_reset"])
                                     for i in range(args.envs)]),
                       filename=str(prefix.with_name(prefix.name + "_monitor.csv")),
                       info_keywords=("episode_cost", "training_episode_cost", "ppo_episode_cost", "failed"))
-    venv = VecNormalize(venv, norm_obs=True, norm_reward=False, clip_obs=10.0, gamma=1.0)
+    venv = VecNormalize(venv, norm_obs=config["norm_obs"], norm_reward=args.normalize_reward,
+                        clip_obs=10.0, clip_reward=float("inf"), gamma=config["ppo"]["gamma"])
     try:
-        model = PPO("MlpPolicy", venv, seed=seed, device="cpu", verbose=1, **config["ppo"])
+        ppo_kwargs = dict(config["ppo"])
+        initial_lr, final_lr = args.learning_rate, args.learning_rate_final
+        ppo_kwargs["learning_rate"] = lambda remaining: final_lr + (initial_lr - final_lr) * remaining
+        model = PPO("MlpPolicy", venv, seed=seed, device="cpu", verbose=1, **ppo_kwargs)
+        if args.zero_init_actor:
+            with torch.no_grad():
+                model.policy.action_net.weight.zero_()
+                model.policy.action_net.bias.zero_()
         venv.seed(seed * 1000)  # override SB3's default seed+rank to match the recorded worker seeds
         model.set_logger(configure_training_logger(prefix, config["tensorboard_dir"]))
         callback = make_callback(prefix, venv, config, conditions)
@@ -371,19 +472,28 @@ def preflight(args):
     rows = []
     for speed in TRAIN_SPEEDS:
         env = URTrackingEnv(task=args.task, cost=args.cost, plant=NOMINAL, randomize=False,
-                            sensor_noise_std=0, constraint_penalty_weight=args.constraint_penalty)
+                            sensor_noise_std=0, constraint_penalty_weight=args.constraint_penalty,
+                            control_config=dict(mode=args.control_mode, **(
+                                {"velocity_scale": args.velocity_scale} if args.control_mode == "pure_ppo" else {})),
+                            reward_profile=args.reward_profile)
         obs, _ = env.reset(seed=0, options={"speed": speed})
         total_reward = 0.0
         while True:
             if obs.shape != (90,) or not np.all(np.isfinite(obs)):
                 raise RuntimeError("reference preflight produced an invalid policy observation")
-            obs, reward, terminated, truncated, info = env.step(np.zeros(6, dtype=np.float32))
+            # Exercise the reference/servo channel only. This analytic signal is
+            # never used for a PPO rollout, weight initialization, or supervision.
+            action = (env.ref.at(env.sim.data.time)[1] / args.velocity_scale
+                      if args.control_mode == "pure_ppo" else np.zeros(6))
+            if np.max(np.abs(action)) > 1:
+                raise RuntimeError("velocity scale cannot cover the reference; increase --velocity-scale")
+            obs, reward, terminated, truncated, info = env.step(action.astype(np.float32))
             total_reward += reward
             if terminated or truncated:
                 break
         if info["failed"]:
-            raise RuntimeError(f"zero-residual reference check failed at speed {speed}: {info['failure_reason']}")
-        if not np.isclose(total_reward, -info["ppo_episode_cost"]):
+            raise RuntimeError(f"reference/servo check failed at speed {speed}: {info['failure_reason']}")
+        if args.reward_profile == "benchmark" and not np.isclose(total_reward, -info["ppo_episode_cost"]):
             raise RuntimeError("preflight return does not match the configured PPO objective")
         rows.append(dict(speed=speed, stream_steps=env.stream_steps,
                          episode_cost=info["episode_cost"], ppo_episode_cost=info["ppo_episode_cost"]))

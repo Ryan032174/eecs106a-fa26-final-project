@@ -1,0 +1,86 @@
+"""Physical scale, timing, and failure-tail checks for dense PPO rewards."""
+import numpy as np
+import pytest
+
+from ur7e_bench.tracking_reward import (FAILURE_TERMINAL_COST, MAX_DECISION_COST,
+                                        tracking_reward, pure_tracking_reward)
+
+
+def test_pure_ppo_reward_is_dense_bounded_and_rewards_tracking_moving_targets():
+    def value(error_m=0., q_error=0., velocity_error=0., duration=.02, failed=False):
+        return pure_tracking_reward([error_m, 0, 0], np.zeros(3), np.full(6, q_error),
+                                     np.zeros(6), np.full(6, velocity_error), np.zeros(6),
+                                     np.zeros(6), np.zeros(6), duration, failed=failed)
+    assert value() == pytest.approx(2.75)
+    assert 0 < value(.1) < value(.01) < value(.001) < value()
+    assert value(q_error=.03) < value(q_error=.003) < value()
+    assert value(velocity_error=.2) < value(velocity_error=.02) < value()
+    assert value(duration=.004) == pytest.approx(value() / 5)
+    assert value(failed=True) == -5
+    assert value(float("nan"), failed=True) == -5
+
+
+def reward(error_mm=0, *, residual=None, previous_residual=None, duration_s=.02,
+           violation_count=0, failed=False, remaining_decisions=0):
+    return tracking_reward([error_mm / 1000, 0, 0], np.zeros(3), np.zeros(6),
+                           np.zeros(6), np.zeros(6) if residual is None else residual,
+                           previous_residual, duration_s, violation_count, failed,
+                           remaining_decisions)
+
+
+def test_millimetre_tracking_keeps_a_useful_gradient_near_zero():
+    assert reward() == 0
+    assert reward(1) == pytest.approx(-np.log(2))
+    assert reward(10) < reward(1) < reward(.1) < reward(.01) < 0
+    assert reward(-1) == reward(1)
+
+
+def test_joint_tracking_disambiguates_joint_errors_even_at_the_same_tcp():
+    measured = np.zeros(6)
+    measured[1] = .01
+    result = tracking_reward(np.zeros(3), np.zeros(3), measured, np.zeros(6),
+                             np.zeros(6), None, .02)
+    assert result == pytest.approx(-.05)
+
+
+def test_cost_integrates_the_short_final_command_interval():
+    full = reward(1)
+    assert reward(1, duration_s=.004) == pytest.approx(full / 5)
+    assert sum(reward(1, duration_s=.004) for _ in range(5)) == pytest.approx(full)
+    assert reward(1, duration_s=0) == 0
+
+
+def test_small_residual_and_residual_changes_have_distinct_penalties():
+    action = np.zeros(6)
+    action[0] = .02
+    held = reward(residual=action, previous_residual=action)
+    changed = reward(residual=action, previous_residual=np.zeros(6))
+    assert held == pytest.approx(-.002)
+    assert changed - held == pytest.approx(-.01)
+    assert reward(residual=action) == changed
+
+
+def test_constraints_and_extreme_finite_states_are_bounded():
+    assert reward(violation_count=1) == pytest.approx(-5)
+    assert reward(violation_count=12) == -MAX_DECISION_COST
+    assert -MAX_DECISION_COST <= reward(1e300, residual=np.full(6, 1e300)) <= 0
+
+
+def test_failure_padding_charges_the_maximum_missing_cost_and_terminal_cost():
+    normal = reward(1)
+    failed = reward(1, failed=True, remaining_decisions=3.5)
+    assert failed == pytest.approx(normal - 3.5 * MAX_DECISION_COST - FAILURE_TERMINAL_COST)
+    # Even the worst possible successful remaining rewards are preferable.
+    assert failed < normal - 3.5 * MAX_DECISION_COST
+    assert reward(failed=True, duration_s=0) == -FAILURE_TERMINAL_COST
+    invalid = tracking_reward([np.nan, 0, 0], np.zeros(3), np.zeros(6), np.zeros(6),
+                              np.zeros(6), None, .02, failed=True, remaining_decisions=2)
+    assert invalid == -3 * MAX_DECISION_COST - FAILURE_TERMINAL_COST
+
+
+@pytest.mark.parametrize("kwargs", [{"duration_s": -1}, {"duration_s": np.nan},
+                                    {"remaining_decisions": -1}, {"violation_count": 13},
+                                    {"violation_count": .5}])
+def test_invalid_timing_and_constraint_counts_are_rejected(kwargs):
+    with pytest.raises(ValueError):
+        reward(**kwargs)

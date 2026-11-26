@@ -1,5 +1,66 @@
 # PPO benchmark protocol
 
+## Direct pure-PPO tracking (current default)
+
+`train_ppo.py` now defaults to `--control-mode pure_ppo --reward-profile tracking-v3`.
+The six policy outputs are the **entire** joint velocity command:
+`u = velocity_scale * clip(action, -1, 1)`. There is no reference feedforward,
+PI/PID/MPC correction, teacher policy, imitation loss, pretrained initialization,
+or model-based action calculation. The shared robot velocity servo is unchanged.
+The scale is 1 rad/s for circle and pi rad/s for the other tasks; preflight checks
+that the chosen scale covers the reference velocities.
+
+The 90 inputs have a new, checkpoint-specific ordering: joint error / 0.05 rad,
+reference velocity, measured joint position / pi, measured velocity, ten future
+joint displacements relative to the current reference / 0.05 rad, previous action.
+These fixed physical scales replace running observation statistics, which used to
+change the input distribution as tracking improved. Old checkpoint input ordering
+and running normalization remain supported by the loader.
+
+The new training reward is separate from the physical benchmark cost. With TCP
+squared position error `ep2` in m^2, mean squared joint error `eq2` in rad^2, and
+mean squared velocity error `ev2` in (rad/s)^2:
+
+```text
+tracking = exp(-eq2 / 0.03^2) + exp(-ep2 / 0.02^2)
+           + 0.5 * exp(-ep2 / 0.003^2) + 0.25 * exp(-ev2 / 0.2^2)
+reward = tracking * exp(-0.002 * ||action||^2
+                        -0.01 * ||action - previous_action||^2
+                        -0.1 * violation_count) * held_duration / 0.02
+failure reward = -5
+```
+
+Successful rewards lie in [0, 2.75] for a full 20 ms interval. Broad tracking
+kernels give useful acquisition signal; the fine kernel rewards millimetre
+precision. Positive future rewards remove the need for the previous huge
+failure-tail penalties. Reward normalization is enabled, without reward clipping.
+`--constraint-penalty` still controls the separately reported benchmark objective;
+the new learning reward uses the explicit constraint factor above.
+
+Training uses 128-decision fragments. Eighty percent start at a random reference
+phase, with 0.015 rad joint-position and 0.03 rad/s velocity reset perturbations;
+the rest start from rest at the beginning. These are simulator resets, not actions
+or supervision. Each sampled plant is reused for eight fragments, with fresh
+physical state and measurement noise on every reset, to amortize model compilation;
+the domain-randomization ranges are unchanged. Fragment limits return `truncated=True` and bootstrap the critic;
+actual reference completion and failures are terminal. Validation always runs
+complete trajectories from rest, with the original sensor noise, plant sampling,
+failure guards, and physical metrics.
+
+PPO uses separate 128x128 actor/critic networks, gamma 0.98, lambda 0.95, ten
+epochs, 250 steps x eight workers per rollout, batches of 500, initial log std
+-1.8, and learning rate linearly annealed from 3e-4 to 3e-5. Best checkpoints are
+selected by fewest validation failures, then lowest mean squared TCP RMSE.
+The requested run uses exactly 750 buffers = 1500000 transitions:
+
+```powershell
+wsl -d Ubuntu -- bash /mnt/c/Users/marco/CODE/eecs106a-fa26-final-project/scripts/train_ppo_wsl.sh --task circle --control-mode pure_ppo --reward-profile tracking-v3 --steps 1500000 --envs 8 --seed 0 --out-dir results/ppo_pure_circle_1p5m_seed0
+```
+
+This is a new training objective and reset distribution; compare full-episode
+TCP errors and failure counts, rather than raw returns, against earlier runs.
+Legacy settings below describe `--control-mode legacy --reward-profile benchmark`.
+
 PPO supports circle, figure-eight and wrist tasks on the velocity interface.
 The circle setup below uses the shared benchmark cost plus large negative rewards
 for violating MPC's command constraints. Its original 90 observations, six
@@ -177,6 +238,29 @@ Every seed receives the same requested budget; actual counts are recorded.
 
 For exactly 1000000 transitions with eight environments, use
 `--rollout-steps 1000 --batch-size 1000`: 125 full buffers of 8000 transitions.
+
+The Hand-E retraining run uses 1500000 transitions, seed 0, eight environments,
+`--rollout-steps 750 --batch-size 1000` (250 buffers of 6000 transitions).
+It changes two training settings from the previous circle run:
+`--normalize-reward` enables running-return normalization inside VecNormalize,
+and `--log-std-init -2` reduces the initial Gaussian action standard deviation
+from 0.368 to 0.135. Reward clipping is disabled. Raw episode returns, checkpoint
+selection, failure guards, reward terms and weights retain their existing
+definitions. The old run had critic explained variance near zero and median
+value loss about 1.1e12; normalization addresses that scale problem without
+changing individual reward weights. Lower initial exploration reduces sampled
+velocity-command jumps. Evaluate actual smoothness separately; neither setting
+guarantees a smoother deployed policy.
+
+```powershell
+wsl -d Ubuntu -- bash /mnt/c/Users/marco/CODE/eecs106a-fa26-final-project/scripts/train_ppo_wsl.sh --task circle --cost position --constraint-penalty 1000 --steps 1500000 --envs 8 --seed 0 --rollout-steps 750 --batch-size 1000 --normalize-reward --log-std-init -2 --out-dir results/ppo_hande_circle_1p5m_seed0
+```
+
+Binary Hand-E meshes are hashed in the experiment configuration and copied
+byte-for-byte into `ppo_seed0_source_assets/`; the JSON source snapshot contains
+text files only. Historical results used a different tool inertia and TCP.
+For a controller comparison, evaluate the previous and new policies on the same
+current model and independent plants, and report failures alongside smoothness.
 
 ## Live TensorBoard and the WSL runtime
 

@@ -5,19 +5,20 @@ from __future__ import annotations
 
 import numpy as np
 
-from ..policy_interface import CONTROL_HZ, build_obs, clip_action, velocity_command
+from ..policy_interface import CONTROL_HZ, TrackingCommand, build_obs, clip_action
 from .base import Controller
 
 
 class PolicyController(Controller):
     """Wraps any policy with predict(obs, deterministic=True) -> (action, state),
-    e.g. a Stable-Baselines3 model. Output: qd_ref + ACTION_SCALE * action."""
+    e.g. a Stable-Baselines3 model. Supports legacy PPO and explicit PI-residual
+    hybrid and direct pure-PPO checkpoints through their saved configuration."""
 
     output = "velocity"
     rate_hz = CONTROL_HZ
 
     def __init__(self, policy, name: str = "PPO", obs_mean=None, obs_var=None,
-                 clip_obs: float = 10.0, eps: float = 1e-8):
+                 clip_obs: float = 10.0, eps: float = 1e-8, control_config=None):
         """obs_mean/obs_var: the training-time observation normalization
         (VecNormalize.obs_rms); without them a policy trained on normalized
         observations sees garbage."""
@@ -28,18 +29,21 @@ class PolicyController(Controller):
         self.obs_mean = None if obs_mean is None else np.asarray(obs_mean, dtype=np.float64)
         self.obs_std = None if obs_var is None else np.sqrt(np.asarray(obs_var, dtype=np.float64) + eps)
         self.clip_obs = clip_obs
+        self.tracking_command = TrackingCommand(control_config)
+        self.control_config = self.tracking_command.config
 
     def reset(self, ref):
         self.prev_action = np.zeros(6)
+        self.tracking_command.reset()
 
     def act(self, obs, ref):
-        o = build_obs(obs.q, obs.qd, obs.t, ref, self.prev_action)
+        o = build_obs(obs.q, obs.qd, obs.t, ref, self.prev_action, self.control_config)
         if self.obs_mean is not None:
             o = np.clip((o - self.obs_mean) / self.obs_std, -self.clip_obs, self.clip_obs).astype(np.float32)
         a, _ = self.policy.predict(o, deterministic=True)
         a = clip_action(a)
         self.prev_action = a
-        return velocity_command(a, obs.t, ref)
+        return self.tracking_command.command(a, obs.q, obs.qd, obs.t, ref)
 
 
 def load_ppo(seed: int = 0, results_dir=None, name: str = "PPO", *,
@@ -77,9 +81,14 @@ def load_ppo(seed: int = 0, results_dir=None, name: str = "PPO", *,
         vn = pickle.load(f)
     if model.observation_space.shape != (90,) or model.action_space.shape != (6,):
         raise ValueError("checkpoint does not use the preserved 90-observation/6-action interface")
-    if not vn.norm_obs or vn.obs_rms.mean.shape != (90,):
+    pure = config.get("control_config", {}).get("mode") == "pure_ppo"
+    if not pure and (not vn.norm_obs or vn.obs_rms.mean.shape != (90,)):
         raise ValueError("checkpoint requires matching 90-dimensional observation normalization")
-    controller = PolicyController(model, name=name, obs_mean=vn.obs_rms.mean, obs_var=vn.obs_rms.var,
-                                  clip_obs=vn.clip_obs, eps=vn.epsilon)
+    if pure and vn.norm_obs:
+        raise ValueError("pure PPO checkpoints require their fixed physical observation scales")
+    controller = PolicyController(model, name=name, obs_mean=vn.obs_rms.mean if vn.norm_obs else None,
+                                  obs_var=vn.obs_rms.var if vn.norm_obs else None,
+                                  clip_obs=vn.clip_obs, eps=vn.epsilon,
+                                  control_config=config.get("control_config"))
     controller.benchmark_config = config
     return controller
