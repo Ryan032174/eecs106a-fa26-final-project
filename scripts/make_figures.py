@@ -41,8 +41,10 @@ FAMILY = {"PID-type": "#2a78d6", "model-based": "#1baf7a", "RL (PPO)": "#eb6834"
 SERIES = ["#2a78d6", "#eb6834", "#1baf7a", "#eda100", "#e87ba4", "#008300", "#6250d6", "#e34948"]
 INK, INK2, GRID, SURFACE = "#0b0b0b", "#52514e", "#e4e3df", "#fcfcfb"
 PID_TYPE = ("VelPID+FF", "PID+g", "PID+FF")
-# colour follows the controller (same colour in every figure); raw-reference variants are dashed
-BASES = ["VelPID+FF", "PID+g", "PID+FF", "PID+ModelFF", "CTC", "MPC", "NMPC", "PPO"]
+# colour follows the controller (same colour in every figure); raw-reference variants are dashed.
+# Velocity-only and torque-only controllers that never share a figure share a colour.
+COLOR = {"VelPID+FF": "#2a78d6", "PID+FF": "#2a78d6", "PID+g": "#eb6834", "PID+ModelFF": "#eda100",
+         "CTC": "#eda100", "MPC": "#1baf7a", "NMPC": "#6250d6", "PPO": "#e34948"}
 
 
 def base_of(name: str) -> str:
@@ -50,8 +52,7 @@ def base_of(name: str) -> str:
 
 
 def color_of(name: str) -> str:
-    b = base_of(name)
-    return SERIES[BASES.index(b)] if b in BASES else INK2
+    return COLOR.get(base_of(name), INK2)
 
 
 def log_axis(axis):
@@ -215,8 +216,10 @@ def robustness_plot(mode, task, sfx, data, order, speed, out):
     ax.set_xlabel("position RMSE, L2 (mm, log)", fontsize=9, color=INK2)
     ax.plot([], [], "o", color=INK2, label="held-out plants")
     ax.plot([], [], "D", color=INK2, label="unmodeled +2 kg payload")
-    ax.legend(fontsize=8, frameon=False, loc="lower right")
-    ax.set_title(f"{task}, {mode} interface, speed {speed:g}x: robustness", fontsize=10.5, color=INK, loc="left")
+    ax.legend(fontsize=8, frameon=False, loc="lower left", bbox_to_anchor=(0, 1.0), ncol=2)
+    ax.set_title(f"{task}, {mode} interface, speed {speed:g}x: robustness", fontsize=10.5, color=INK, loc="left",
+                 pad=22)
+    ax.set_xlim(right=ax.get_xlim()[1] * 1.6)   # room for the value labels
     fig.tight_layout()
     path = out / f"robustness_{mode}{sfx}.png"
     fig.savefig(path, dpi=200, facecolor=SURFACE)
@@ -234,7 +237,7 @@ def ppo_learning(tables_velocity, out):
         cfg_path = path.with_name(f"ppo_seed{seed}_checkpoint.json")
         cfg = json.loads(cfg_path.read_text()).get("config", {}) if cfg_path.exists() else {}
         task = cfg.get("task", "figure8") + (", pose cost" if cfg.get("cost") == "pose" else "")
-        label = f"{path.parent.name if path.parent != RESULTS else 'results'} seed {seed}" \
+        label = f"{path.parent.name if path.parent != RESULTS else 'ppo (3M)'} seed {seed}" \
                 + (f" [{cfg['policy_interface']}]" if cfg.get("policy_interface", "v1") != "v1" else "")
         with open(path, newline="") as f:
             rows = list(csv.DictReader(f))
