@@ -41,6 +41,17 @@ SHAPED_STEP_FLOOR = 50.0   # per-decision floor (~0.22 m RMS) and per-decision f
 SHAPED_VIOLATION = 1.0     # per MPC speed/acceleration constraint violation
 
 
+class _WindowReport:
+    """Constraint checks of one residual-mode decision window (several base ticks)."""
+
+    def __init__(self, speed, acceleration):
+        self.speed, self.acceleration = speed, acceleration
+
+    @property
+    def count(self):
+        return int(np.count_nonzero(self.speed) + np.count_nonzero(self.acceleration))
+
+
 class URTrackingEnv(gym.Env):
     metadata = {"render_modes": []}
 
@@ -49,7 +60,8 @@ class URTrackingEnv(gym.Env):
                  seed: int | None = None, task: str = "figure8", cost: str = "position",
                  reward_scale: float = REWARD_SCALE,
                  constraint_penalty_weight: float = DEFAULT_CONSTRAINT_PENALTY,
-                 reward_mode: str = "shaped", interface: str = "v1"):
+                 reward_mode: str = "shaped", interface: str = "v1",
+                 residual_base: str | None = None, residual_params: dict | None = None):
         super().__init__()
         if task not in TASKS or cost not in ("position", "pose"):
             raise ValueError("unknown task or cost")
@@ -69,6 +81,11 @@ class URTrackingEnv(gym.Env):
         self.reward_mode = reward_mode
         self.constraint_penalty_weight = constraint_penalty_weight
         self.interface = interface
+        # Residual RL: the policy adds a correction to a tuned classical controller
+        # (controllers.learned.ResidualPolicyController; same object at evaluation).
+        self.residual_base, self.residual_params = residual_base, dict(residual_params or {})
+        if residual_base is not None and interface != "v1":
+            raise ValueError("residual RL uses the v1 observation at 50 Hz decisions")
         spec = interface_spec(interface)
         self.rate_hz, self.use_integral = spec["rate_hz"], spec["integral"]
         self.every = int(round(STREAM_HZ / self.rate_hz))
@@ -88,6 +105,8 @@ class URTrackingEnv(gym.Env):
         # Consume the same measurement stream as UREnv.run, including samples
         # between decisions. Do not draw additional noise when building features.
         o = self._last_obs
+        if self.residual_base is not None:
+            return np.nan_to_num(self.residual.features(o, self.ref), nan=0.0, posinf=0.0, neginf=0.0)
         integ = None
         if self.use_integral:   # called once per decision (reset, then each step), like act()
             self.integ = update_integral(self.integ, o.q, o.t, self.ref, 1.0 / self.rate_hz)
@@ -103,6 +122,8 @@ class URTrackingEnv(gym.Env):
         if speed is None:
             speed = (sample_speed(self.np_random) if self.speeds == TRAIN_SPEEDS
                      else float(self.np_random.choice(self.speeds)))
+            if self.residual_base is not None:
+                speed = round(float(speed), 2)   # feasible plans are cached per reference (~1 s to plan)
         self.ref = options.get("reference")
         if self.ref is None:
             self.ref = _reference(float(speed), self.task)
@@ -118,7 +139,15 @@ class URTrackingEnv(gym.Env):
         self.prev_action = np.zeros(6)
         self.integ = np.zeros(6)
         self.previous_tau = None
-        self.constraint_monitor = VelocityConstraintMonitor(rate_hz=self.rate_hz)
+        if self.residual_base is not None:
+            from .controllers.factory import make_controller
+            from .controllers.learned import ResidualPolicyController
+            self.residual = ResidualPolicyController(make_controller(self.residual_base, self.residual_params))
+            self.residual.reset(self.ref)
+            self.base_every = int(round(STREAM_HZ / self.residual.rate_hz))
+            self.constraint_monitor = VelocityConstraintMonitor(rate_hz=self.residual.rate_hz)
+        else:
+            self.constraint_monitor = VelocityConstraintMonitor(rate_hz=self.rate_hz)
         self.constraint_penalty_sum = 0.0
         self.total_stream_steps = int(round(self.ref.duration * STREAM_HZ))
         if self.total_stream_steps <= 0:
@@ -147,16 +176,49 @@ class URTrackingEnv(gym.Env):
             reward -= SHAPED_STEP_FLOOR * (remaining + 1)
         return float(reward)
 
+    def _residual_window(self, a):
+        """One 20 ms decision window in residual mode: the base controller runs at its own rate
+        (same scheduling as UREnv.run), the held residual is added, the shared limiter applies."""
+        self.residual.set_action(a)
+        speed, accel = [], []
+        self._residual_penalty = 0.0
+        interval_cost, count, failure_reason = 0.0, 0, ""
+        tick_dt = self.base_every / STREAM_HZ
+        for _ in range(min(self.every, self.total_stream_steps - self.stream_steps)):
+            if self.stream_steps % self.base_every == 0:
+                self._command = np.asarray(self.residual.act(self._last_obs, self.ref), float)
+                if not np.all(np.isfinite(self._command)):
+                    failure_reason = "invalid_command"
+                    break
+                rep = self.constraint_monitor.check(self._command, self._last_obs.qd, offset=self.residual.delta)
+                speed.append(rep.speed)
+                accel.append(rep.acceleration)
+                self._residual_penalty += constraint_penalty(rep.count, tick_dt, self.constraint_penalty_weight)
+            tau, _ = self.sim._stream_step(self._command)
+            self._last_obs = self.sim._obs()
+            c = self.sim.sample_cost(self.ref, tau, self.previous_tau, self.ori_lever_m)
+            self.previous_tau = tau.copy()
+            interval_cost += c if np.isfinite(c) and c < MAX_STREAM_COST else MAX_STREAM_COST
+            count += 1
+            self.stream_steps += 1
+            failure_reason = self.sim.check_failure(self.ref, c, True, self.residual.tracked_reference)
+            if failure_reason:
+                break
+        report = _WindowReport(np.array(speed, bool).reshape(-1, 6), np.array(accel, bool).reshape(-1, 6))
+        return report, count, interval_cost, failure_reason
+
     def step(self, action):
         if self._done:
             raise RuntimeError("reset before stepping a completed episode")
         a = clip_action(action)
         failure_reason = "" if np.all(np.isfinite(a)) else "invalid_command"
-        command = velocity_command(a, self._last_obs.t, self.ref)
         interval_cost = 0.0
         count = 0
         report = None
-        if not failure_reason:
+        if self.residual_base is not None and not failure_reason:
+            report, count, interval_cost, failure_reason = self._residual_window(a)
+        elif not failure_reason:
+            command = velocity_command(a, self._last_obs.t, self.ref)
             report = self.constraint_monitor.check(command, self._last_obs.qd)
             for _ in range(min(self.every, self.total_stream_steps - self.stream_steps)):
                 tau, _ = self.sim._stream_step(command)
@@ -180,7 +242,10 @@ class URTrackingEnv(gym.Env):
         if failed:
             step_objective += completion_cost(0.0, self.total_stream_steps, self.stream_steps, True)
         violations = report.count if report is not None else 0
-        penalty = constraint_penalty(violations, count / STREAM_HZ, self.constraint_penalty_weight)
+        if self.residual_base is not None:
+            penalty = self._residual_penalty      # summed per base tick, as UREnv.run's rollout scoring does
+        else:
+            penalty = constraint_penalty(violations, count / STREAM_HZ, self.constraint_penalty_weight)
         self.constraint_penalty_sum += penalty
         failure_penalty = (failure_constraint_penalty(self.total_stream_steps, self.stream_steps,
                                                      STREAM_HZ, self.constraint_penalty_weight)

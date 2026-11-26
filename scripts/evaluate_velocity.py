@@ -51,7 +51,8 @@ HELDOUT_SEED = 9999          # never used by tune.py (it uses 1000 + tuning seed
 SENSOR_NOISE = MEASURED_JOINT_NOISE_STD   # measured on the lab arm (env.py)
 
 BASE_COLORS = {"MPC": "#2a78d6", "VelPID+FF": "#eb6834", "PID+FF": "#eb6834", "NMPC": "#1baf7a",
-               "CTC": "#eda100", "PPO": "#8a4fd6", "PID+g": "#c2338a", "PID+ModelFF": "#0f9fb0"}
+               "CTC": "#eda100", "PPO": "#8a4fd6", "PID+g": "#c2338a", "PID+ModelFF": "#0f9fb0",
+               "PPO residual": "#e87ba4"}
 
 
 def color(name):
@@ -74,6 +75,9 @@ def main():
                     help="evaluate this gains file instead of the default; outputs get its name suffix")
     ap.add_argument("--ppo", type=int, nargs="+", default=[], metavar="SEED",
                     help="also evaluate results/ppo_seed{SEED}.zip (one entry per training seed)")
+    ap.add_argument("--residual", type=int, nargs="+", metavar="SEED",
+                    help="also evaluate residual-RL policies (train_ppo --residual-base) as 'PPO residual'")
+    ap.add_argument("--residual-dir", type=pathlib.Path, help="folder with the residual policies' ppo_seed<N>.zip")
     ap.add_argument("--ppo-dir", type=pathlib.Path, default=ROOT / "results",
                     help="folder holding ppo_seed{SEED}.zip, _vecnorm.pkl and _checkpoint.json")
     args = ap.parse_args()
@@ -102,9 +106,26 @@ def main():
                 raise SystemExit(f"PPO seed {sd} was trained with a different constraint penalty than the "
                                  f"classical tuning ({weight})")
         tuned["controllers"]["PPO"] = [{"seed": sd, "best_params": {}} for sd in args.ppo]
+    residuals = {}
+    if args.residual:
+        if args.mode != "velocity":
+            raise SystemExit("--residual: residual RL acts on the velocity interface")
+        from ur7e_bench.controllers.learned import load_ppo
+        residuals = {sd: load_ppo(sd, args.residual_dir, name="PPO residual", expected_task=args.task,
+                                  expected_cost=args.cost) for sd in args.residual}
+        for sd, pol in residuals.items():
+            if not pol.benchmark_config.get("residual_base"):
+                raise SystemExit(f"residual seed {sd} is a plain PPO checkpoint (use --ppo)")
+            if pol.benchmark_config.get("constraint_penalty_weight", 0.0) != weight:
+                raise SystemExit(f"residual seed {sd} was trained with a different constraint penalty")
+        tuned["controllers"]["PPO residual"] = [{"seed": sd, "best_params": {}} for sd in args.residual]
 
     def make(name, run):
-        return policies[run["seed"]] if name == "PPO" else make_controller(name, run["best_params"], mode=args.mode)
+        if name == "PPO":
+            return policies[run["seed"]]
+        if name == "PPO residual":
+            return residuals[run["seed"]]
+        return make_controller(name, run["best_params"], mode=args.mode)
 
     rng = np.random.default_rng(HELDOUT_SEED)
     scenarios = {
@@ -149,7 +170,7 @@ def main():
     print("failed episodes (controller, reason): count =", failures or "none", flush=True)
     meta = dict(mode=args.mode, task=args.task, cost=args.cost, cost_protocol=COST_PROTOCOL,
                 constraint_penalty_weight=weight, gains_file=gains_path.name,
-                gains_sha256=hashlib.sha256(gains_path.read_bytes()).hexdigest(), ppo_seeds=args.ppo,
+                gains_sha256=hashlib.sha256(gains_path.read_bytes()).hexdigest(), ppo_seeds=args.ppo, residual_seeds=args.residual,
                 heldout_seed=HELDOUT_SEED, heldout_plants=HELDOUT_PLANTS, speeds=SPEEDS,
                 sensor_noise_std=SENSOR_NOISE, ood_payload_kg=OOD_PAYLOAD_KG, episodes=len(rows),
                 failed_episodes=sum(r["failed"] for r in rows))

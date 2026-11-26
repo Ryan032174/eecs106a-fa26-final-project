@@ -31,12 +31,14 @@ from ur7e_bench.constraints import DEFAULT_CONSTRAINT_PENALTY
 
 
 def make_env(rank: int, seed: int, task="figure8", cost="position",
-             constraint_penalty_weight=DEFAULT_CONSTRAINT_PENALTY, reward_mode="shaped", interface="v1"):
+             constraint_penalty_weight=DEFAULT_CONSTRAINT_PENALTY, reward_mode="shaped", interface="v1",
+             residual_base=None, residual_params=None):
     def _init():
         from ur7e_bench.rl_env import URTrackingEnv
         return URTrackingEnv(seed=seed * 1000 + rank, task=task, cost=cost,
                              constraint_penalty_weight=constraint_penalty_weight, reward_mode=reward_mode,
-                             interface=interface)
+                             interface=interface, residual_base=residual_base,
+                             residual_params=residual_params)
     return _init
 
 
@@ -69,6 +71,10 @@ def parse_args(argv=None):
                          "features at 100 Hz decisions (policy_interface.INTERFACES)")
     ap.add_argument("--lr-schedule", choices=("constant", "linear"), default="constant",
                     help="learning rate: constant 3e-4, or linear decay 3e-4 -> 0 over the run")
+    ap.add_argument("--residual-base", metavar="CONTROLLER",
+                    help="residual RL: learn a correction on top of this tuned velocity controller, e.g. "
+                         "\"PID+ModelFF (feasible ref)\"; its gains come from results/tuned_gains_velocity_dr*.json "
+                         "for --task/--cost (tuning seed = training seed mod number of tuning seeds)")
     ap.add_argument("--check-only", action="store_true", help="check dependencies and reference rollouts; do not train")
     args = ap.parse_args(argv)
     for key in ("steps", "envs", "rollout_steps", "batch_size", "eval_every",
@@ -87,7 +93,27 @@ def parse_args(argv=None):
         ap.error("training seeds must be distinct")
     if not math.isfinite(args.constraint_penalty) or args.constraint_penalty < 0:
         ap.error("--constraint-penalty must be finite and nonnegative")
+    if args.residual_base and args.interface != "v1":
+        ap.error("--residual-base uses the v1 interface")
     return args
+
+
+def residual_gains(args, seed):
+    """(params, gains file name, its sha256, tuning seed) of the residual base for this training seed."""
+    if not args.residual_base:
+        return None, None, None, None
+    sfx = ("" if args.task == "figure8" else "_" + args.task) + ("" if args.cost == "position" else "_" + args.cost)
+    path = ROOT / "results" / f"tuned_gains_velocity_dr{sfx}.json"
+    if not path.exists():
+        raise SystemExit(f"{path.name} not found: tune the base controller first")
+    tuned = json.loads(path.read_text())
+    runs = tuned["controllers"].get(args.residual_base)
+    if not runs:
+        raise SystemExit(f"{args.residual_base!r} is not in {path.name}")
+    if tuned.get("constraint_penalty_weight") != args.constraint_penalty:
+        raise SystemExit("residual base was tuned with a different constraint penalty")
+    run = runs[seed % len(runs)]
+    return (dict(run["best_params"]), path.name, hashlib.sha256(path.read_bytes()).hexdigest(), run["seed"])
 
 
 def json_value(value):
@@ -152,7 +178,10 @@ def experiment_config(args, seed):
                n_epochs=10, vf_coef=0.5, max_grad_norm=0.5, normalize_advantage=True,
                policy_kwargs=dict(net_arch=dict(pi=[256, 256], vf=[256, 256]), log_std_init=-1.0))
     conditions = training_conditions(args.validation_conditions, seed=args.validation_seed)
+    base_params, base_file, base_sha, base_seed = residual_gains(args, seed)
     config = dict(
+        residual_base=args.residual_base, residual_base_params=base_params, residual_base_gains_file=base_file,
+        residual_base_gains_sha256=base_sha, residual_base_tuning_seed=base_seed,
         cost_protocol=COST_PROTOCOL, task=args.task, cost=args.cost, mode="velocity", seed=seed,
         constraint_protocol=CONSTRAINT_PROTOCOL, constraint_penalty_weight=args.constraint_penalty,
         constraint_tolerances=dict(speed_rad_s=SPEED_TOLERANCE, acceleration_rad_s2=ACCELERATION_TOLERANCE),
@@ -248,9 +277,16 @@ def make_callback(prefix, vecnorm, config, conditions, reference_factory=None):
 
         def validate(self):
             t0 = time.perf_counter()
-            ctrl = PolicyController(self.model, obs_mean=vecnorm.obs_rms.mean.copy(),
-                                    obs_var=vecnorm.obs_rms.var.copy(), clip_obs=vecnorm.clip_obs,
-                                    eps=vecnorm.epsilon, interface=config.get("policy_interface", "v1"))
+            stats = dict(obs_mean=vecnorm.obs_rms.mean.copy(), obs_var=vecnorm.obs_rms.var.copy(),
+                         clip_obs=vecnorm.clip_obs, eps=vecnorm.epsilon)
+            if config.get("residual_base"):
+                from ur7e_bench.controllers.factory import make_controller
+                from ur7e_bench.controllers.learned import ResidualPolicyController
+                ctrl = ResidualPolicyController(make_controller(config["residual_base"],
+                                                                config["residual_base_params"]),
+                                                self.model, **stats)
+            else:
+                ctrl = PolicyController(self.model, interface=config.get("policy_interface", "v1"), **stats)
             rows = []
             for env, ref, noise_seed in validation:
                 env.rng = np.random.default_rng(noise_seed)
@@ -354,7 +390,7 @@ def train(args, seed):
         "\n".join(f"{name}=={version}" for name, version in sorted(config["packages"].items())) + "\n",
         encoding="utf-8")
     venv = VecMonitor(SubprocVecEnv([make_env(i, seed, args.task, args.cost, args.constraint_penalty, args.reward,
-                                              args.interface)
+                                              args.interface, args.residual_base, config["residual_base_params"])
                                     for i in range(args.envs)]),
                       filename=str(prefix.with_name(prefix.name + "_monitor.csv")),
                       info_keywords=("episode_cost", "training_episode_cost", "ppo_episode_cost", "failed"))
@@ -401,7 +437,8 @@ def preflight(args):
         # exact mode: checks that the raw return equals the shared objective exactly
         env = URTrackingEnv(task=args.task, cost=args.cost, plant=NOMINAL, randomize=False,
                             sensor_noise_std=0, constraint_penalty_weight=args.constraint_penalty,
-                            reward_mode="exact", interface=args.interface)
+                            reward_mode="exact", interface=args.interface,
+                            residual_base=args.residual_base, residual_params=residual_gains(args, 0)[0])
         dim = env.observation_space.shape[0]
         obs, _ = env.reset(seed=0, options={"speed": speed})
         total_reward = 0.0

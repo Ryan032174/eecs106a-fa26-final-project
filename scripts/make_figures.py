@@ -44,7 +44,8 @@ PID_TYPE = ("VelPID+FF", "PID+g", "PID+FF")
 # colour follows the controller (same colour in every figure); raw-reference variants are dashed.
 # Velocity-only and torque-only controllers that never share a figure share a colour.
 COLOR = {"VelPID+FF": "#2a78d6", "PID+FF": "#2a78d6", "PID+g": "#eb6834", "PID+ModelFF": "#eda100",
-         "CTC": "#eda100", "MPC": "#1baf7a", "NMPC": "#6250d6", "PPO": "#e34948"}
+         "CTC": "#eda100", "MPC": "#1baf7a", "NMPC": "#6250d6", "PPO": "#e34948",
+         "PPO residual": "#e87ba4"}
 
 
 def base_of(name: str) -> str:
@@ -65,7 +66,7 @@ def log_axis(axis):
 
 def family(name: str) -> str:
     base = name.replace(" (feasible ref)", "")
-    if base == "PPO":
+    if base.startswith("PPO"):
         return "RL (PPO)"
     return "PID-type" if base in PID_TYPE else "model-based"
 

@@ -140,11 +140,11 @@ def main():
     ap.add_argument("--out", help="file name without extension (default from the settings)")
     args = ap.parse_args()
 
-    known = set(NAMES + TORQUE_NAMES) | {"PPO"}
+    known = set(NAMES + TORQUE_NAMES) | {"PPO", "PPO residual"}
     for name in args.controllers:
         if name not in known:
             raise SystemExit(f"unknown controller {name!r}")
-        if name == "PPO" and args.mode != "velocity":
+        if name.startswith("PPO") and args.mode != "velocity":
             raise SystemExit("PPO is trained on the velocity interface only")
 
     runs = []

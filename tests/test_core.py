@@ -913,3 +913,53 @@ def test_policy_interface_v2_matches_between_training_env_and_evaluation_control
         np.testing.assert_allclose(np.array(seen[:31]), np.array(train_obs), atol=1e-6)
         if version == "v2":
             assert np.any(np.abs(np.array(seen)[:, 90:]) > 0)   # integral features are live
+
+
+def test_residual_rl_env_matches_evaluation_controller():
+    """Residual RL: the training env and ResidualPolicyController (evaluation) run identical
+    commands on the same plant/noise stream, a zero residual reproduces the base controller
+    exactly, and the guard follows the base's feasible plan."""
+    from ur7e_bench.controllers.factory import make_controller
+    from ur7e_bench.controllers.learned import ResidualPolicyController
+    from ur7e_bench.env import MEASURED_JOINT_NOISE_STD
+    from ur7e_bench.rl_env import URTrackingEnv
+    base_name, params = "PID+ModelFF (feasible ref)", dict(kp=30.0, ki=500.0, kd=1.0, i_limit=0.05)
+    ref = wrist_sweep(speed=0.5)
+    actions = [np.full(6, 0.2 * np.sin(0.3 * k), dtype=np.float32) for k in range(400)]
+
+    env = URTrackingEnv(plant=NOMINAL, randomize=False, task="wrist", cost="pose",
+                        residual_base=base_name, residual_params=params)
+    obs, _ = env.reset(seed=0, options={"reference": ref, "sim_seed": 7, "speed": 0.5})
+    train_obs, train_q = [obs], []
+    for a in actions:
+        obs, _, done, _, info = env.step(a)
+        train_obs.append(obs)
+        train_q.append(env.sim.data.qpos.copy())   # true state (obs.q is noisy)
+        if done:
+            break
+    assert not info["failed"]
+
+    seen = []
+
+    class Replay:
+        def predict(self, features, deterministic=True):
+            seen.append(features.copy())
+            return actions[len(seen) - 1], None
+
+    ctrl = ResidualPolicyController(make_controller(base_name, params), Replay())
+    r = UREnv(plant=NOMINAL, mode="velocity", sensor_noise_std=MEASURED_JOINT_NOISE_STD, seed=7).run(
+        ctrl, ref, ori_lever_m=0.1)
+    n = len(train_q)
+    np.testing.assert_allclose(np.array(seen[:n]), np.array(train_obs[:n]), atol=1e-6)
+    np.testing.assert_allclose(r.q[9::10][:n], np.array(train_q), atol=1e-9)
+    assert not r.constraint_speed.any() and not r.constraint_acceleration.any()
+
+    # zero residual == the base controller alone
+    class Zero:
+        def predict(self, features, deterministic=True):
+            return np.zeros(6, dtype=np.float32), None
+
+    r0 = UREnv(plant=NOMINAL, mode="velocity", seed=3).run(
+        ResidualPolicyController(make_controller(base_name, params), Zero()), ref)
+    rb = UREnv(plant=NOMINAL, mode="velocity", seed=3).run(make_controller(base_name, params), ref)
+    np.testing.assert_allclose(r0.q, rb.q, atol=1e-9)

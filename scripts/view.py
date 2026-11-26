@@ -47,9 +47,9 @@ def gains_file(task: str, cost: str, mode: str = "velocity") -> pathlib.Path:
 
 def make_controller(name: str, task: str, cost: str, seed_index: int, ppo_seed: int, mode: str = "velocity",
                     ppo_dir=None):
-    if name == "PPO":
+    if name in ("PPO", "PPO residual"):
         from ur7e_bench.controllers.learned import load_ppo
-        return load_ppo(ppo_seed, ppo_dir, expected_task=task, expected_cost=cost)
+        return load_ppo(ppo_seed, ppo_dir, name=name, expected_task=task, expected_cost=cost)
     path = gains_file(task, cost, mode)
     if not path.exists():
         raise SystemExit(f"{path.name} not found: run scripts/tune.py --mode {mode} --dr 6 "
@@ -97,7 +97,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--mode", default="velocity", choices=("velocity", "torque"),
                     help="interface (torque = direct_torque, simulation only)")
-    ap.add_argument("--controller", default="MPC", choices=sorted(set(NAMES + TORQUE_NAMES)) + ["PPO"])
+    ap.add_argument("--controller", default="MPC", choices=sorted(set(NAMES + TORQUE_NAMES)) + ["PPO", "PPO residual"])
     ap.add_argument("--task", default="figure8", choices=sorted(TASKS))
     ap.add_argument("--cost", default="position", choices=("position", "pose"),
                     help="which tuning's gains to use")
