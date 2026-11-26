@@ -31,11 +31,12 @@ from ur7e_bench.constraints import DEFAULT_CONSTRAINT_PENALTY
 
 
 def make_env(rank: int, seed: int, task="figure8", cost="position",
-             constraint_penalty_weight=DEFAULT_CONSTRAINT_PENALTY, reward_mode="shaped"):
+             constraint_penalty_weight=DEFAULT_CONSTRAINT_PENALTY, reward_mode="shaped", interface="v1"):
     def _init():
         from ur7e_bench.rl_env import URTrackingEnv
         return URTrackingEnv(seed=seed * 1000 + rank, task=task, cost=cost,
-                             constraint_penalty_weight=constraint_penalty_weight, reward_mode=reward_mode)
+                             constraint_penalty_weight=constraint_penalty_weight, reward_mode=reward_mode,
+                             interface=interface)
     return _init
 
 
@@ -63,6 +64,11 @@ def parse_args(argv=None):
                          "objective); checkpoints are selected on the exact objective either way")
     ap.add_argument("--constraint-penalty", type=float, default=DEFAULT_CONSTRAINT_PENALTY,
                     help="negative reward per violating joint/constraint per 20 ms (0 disables)")
+    ap.add_argument("--interface", choices=("v1", "v2"), default="v1",
+                    help="policy interface: v1 = original 90 obs at 50 Hz; v2 = + integral-of-error "
+                         "features at 100 Hz decisions (policy_interface.INTERFACES)")
+    ap.add_argument("--lr-schedule", choices=("constant", "linear"), default="constant",
+                    help="learning rate: constant 3e-4, or linear decay 3e-4 -> 0 over the run")
     ap.add_argument("--check-only", action="store_true", help="check dependencies and reference rollouts; do not train")
     args = ap.parse_args(argv)
     for key in ("steps", "envs", "rollout_steps", "batch_size", "eval_every",
@@ -126,7 +132,9 @@ def experiment_config(args, seed):
     from ur7e_bench.model import PHYSICS_DT
     from ur7e_bench.randomization import (FRICTION_SCALE, GRIPPER_SCALE, PAYLOAD_RANGE_KG,
                                           TRAIN_SPEEDS, training_conditions)
-    from ur7e_bench.rl_env import ACTION_SCALE, CONTROL_HZ, PREVIEW_H, REWARD_SCALE
+    from ur7e_bench.rl_env import ACTION_SCALE, PREVIEW_H, REWARD_SCALE
+    from ur7e_bench.policy_interface import INTEGRAL_LIMIT, PREVIEW_DT, interface_spec
+    spec = interface_spec(args.interface)
     from ur7e_bench.constraints import (ACCELERATION_TOLERANCE, CONSTRAINT_PROTOCOL,
                                        PENALTY_INTERVAL_S, SPEED_TOLERANCE)
     from ur7e_bench.references import CIRCLE_CONFIG
@@ -138,7 +146,8 @@ def experiment_config(args, seed):
     # model._generated_*.xml are temporary files that parallel tuning jobs create and delete
     paths = [p for p in paths if not p.name.startswith("_generated")]
     ppo = dict(n_steps=args.rollout_steps, batch_size=args.batch_size, learning_rate=3e-4,
-               gamma=0.98 if args.reward == "shaped" else 1.0, gae_lambda=0.95, ent_coef=0.0,
+               # shaped: 0.98 per 20 ms decision (~1 s horizon); v2 decides every 10 ms -> 0.99
+               gamma=(0.98 if spec["rate_hz"] <= 50 else 0.99) if args.reward == "shaped" else 1.0, gae_lambda=0.95, ent_coef=0.0,
                clip_range=0.2, target_kl=0.02,
                n_epochs=10, vf_coef=0.5, max_grad_norm=0.5, normalize_advantage=True,
                policy_kwargs=dict(net_arch=dict(pi=[256, 256], vf=[256, 256]), log_std_init=-1.0))
@@ -151,9 +160,13 @@ def experiment_config(args, seed):
         constraint_evaluation="raw command and measured velocity before clipping; nominal input-offset observer",
         trajectory_config=CIRCLE_CONFIG if args.task == "circle" else {"task": args.task},
         requested_transitions=args.steps, envs=args.envs, environment_seeds=[seed * 1000 + i for i in range(args.envs)],
-        rate_hz=CONTROL_HZ, stream_hz=STREAM_HZ, physics_dt=PHYSICS_DT,
-        observation_dim=90, observation_order=["q_ref-q", "qd_ref-qd", "q", "qd", "future_q-q", "previous_action"],
-        preview_horizon=PREVIEW_H, preview_dt=1 / CONTROL_HZ, action_dim=6, action_scale=ACTION_SCALE,
+        policy_interface=args.interface, lr_schedule=args.lr_schedule,
+        rate_hz=spec["rate_hz"], stream_hz=STREAM_HZ, physics_dt=PHYSICS_DT,
+        observation_dim=spec["obs_dim"],
+        observation_order=["q_ref-q", "qd_ref-qd", "q", "qd", "future_q-q", "previous_action"]
+        + (["integral(q_ref-q)/integral_limit"] if spec["integral"] else []),
+        integral_limit=INTEGRAL_LIMIT if spec["integral"] else None,
+        preview_horizon=PREVIEW_H, preview_dt=PREVIEW_DT, action_dim=6, action_scale=ACTION_SCALE,
         command_hold="full command including feedforward", sensor_noise_std=MEASURED_JOINT_NOISE_STD,
         weights=dict(w_tau=W_TAU, w_dtau=W_DTAU, ori_lever_m=0.1 if args.cost == "pose" else 0.0),
         reward_scale=REWARD_SCALE, reward_mode=args.reward, norm_obs=True,
@@ -237,7 +250,7 @@ def make_callback(prefix, vecnorm, config, conditions, reference_factory=None):
             t0 = time.perf_counter()
             ctrl = PolicyController(self.model, obs_mean=vecnorm.obs_rms.mean.copy(),
                                     obs_var=vecnorm.obs_rms.var.copy(), clip_obs=vecnorm.clip_obs,
-                                    eps=vecnorm.epsilon)
+                                    eps=vecnorm.epsilon, interface=config.get("policy_interface", "v1"))
             rows = []
             for env, ref, noise_seed in validation:
                 env.rng = np.random.default_rng(noise_seed)
@@ -340,14 +353,19 @@ def train(args, seed):
     prefix.with_name(prefix.name + "_requirements.txt").write_text(
         "\n".join(f"{name}=={version}" for name, version in sorted(config["packages"].items())) + "\n",
         encoding="utf-8")
-    venv = VecMonitor(SubprocVecEnv([make_env(i, seed, args.task, args.cost, args.constraint_penalty, args.reward)
+    venv = VecMonitor(SubprocVecEnv([make_env(i, seed, args.task, args.cost, args.constraint_penalty, args.reward,
+                                              args.interface)
                                     for i in range(args.envs)]),
                       filename=str(prefix.with_name(prefix.name + "_monitor.csv")),
                       info_keywords=("episode_cost", "training_episode_cost", "ppo_episode_cost", "failed"))
     venv = VecNormalize(venv, norm_obs=True, norm_reward=config["norm_reward"], clip_obs=10.0,
                         clip_reward=100.0, gamma=config["ppo"]["gamma"])
     try:
-        model = PPO("MlpPolicy", venv, seed=seed, device="cpu", verbose=1, **config["ppo"])
+        ppo_kwargs = dict(config["ppo"])
+        if config["lr_schedule"] == "linear":
+            lr0 = ppo_kwargs["learning_rate"]
+            ppo_kwargs["learning_rate"] = lambda progress_remaining: lr0 * progress_remaining
+        model = PPO("MlpPolicy", venv, seed=seed, device="cpu", verbose=1, **ppo_kwargs)
         venv.seed(seed * 1000)  # override SB3's default seed+rank to match the recorded worker seeds
         model.set_logger(configure_training_logger(prefix, config["tensorboard_dir"]))
         callback = make_callback(prefix, venv, config, conditions)
@@ -383,11 +401,12 @@ def preflight(args):
         # exact mode: checks that the raw return equals the shared objective exactly
         env = URTrackingEnv(task=args.task, cost=args.cost, plant=NOMINAL, randomize=False,
                             sensor_noise_std=0, constraint_penalty_weight=args.constraint_penalty,
-                            reward_mode="exact")
+                            reward_mode="exact", interface=args.interface)
+        dim = env.observation_space.shape[0]
         obs, _ = env.reset(seed=0, options={"speed": speed})
         total_reward = 0.0
         while True:
-            if obs.shape != (90,) or not np.all(np.isfinite(obs)):
+            if obs.shape != (dim,) or not np.all(np.isfinite(obs)):
                 raise RuntimeError("reference preflight produced an invalid policy observation")
             obs, reward, terminated, truncated, info = env.step(np.zeros(6, dtype=np.float32))
             total_reward += reward

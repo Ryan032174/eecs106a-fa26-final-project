@@ -22,7 +22,8 @@ from .metrics import MAX_STREAM_COST, PPO_REWARD_SCALE, completion_cost
 from .constraints import (DEFAULT_CONSTRAINT_PENALTY, VelocityConstraintMonitor,
                           constraint_penalty, failure_constraint_penalty)
 from .model import PlantParams
-from .policy_interface import ACTION_SCALE, CONTROL_HZ, PREVIEW_H, build_obs, clip_action, velocity_command
+from .policy_interface import (ACTION_SCALE, CONTROL_HZ, PREVIEW_H, build_obs, clip_action, interface_spec,
+                               update_integral, velocity_command)
 from .randomization import TRAIN_SPEEDS, sample_plant, sample_speed
 from .references import TASKS
 
@@ -48,7 +49,7 @@ class URTrackingEnv(gym.Env):
                  seed: int | None = None, task: str = "figure8", cost: str = "position",
                  reward_scale: float = REWARD_SCALE,
                  constraint_penalty_weight: float = DEFAULT_CONSTRAINT_PENALTY,
-                 reward_mode: str = "shaped"):
+                 reward_mode: str = "shaped", interface: str = "v1"):
         super().__init__()
         if task not in TASKS or cost not in ("position", "pose"):
             raise ValueError("unknown task or cost")
@@ -67,8 +68,11 @@ class URTrackingEnv(gym.Env):
             raise ValueError("reward_mode must be 'shaped' or 'exact'")
         self.reward_mode = reward_mode
         self.constraint_penalty_weight = constraint_penalty_weight
-        self.every = int(round(STREAM_HZ / CONTROL_HZ))
-        obs_dim = 6 * 5 + 6 * PREVIEW_H  # err, err_d, q, qd, prev action, preview
+        self.interface = interface
+        spec = interface_spec(interface)
+        self.rate_hz, self.use_integral = spec["rate_hz"], spec["integral"]
+        self.every = int(round(STREAM_HZ / self.rate_hz))
+        obs_dim = spec["obs_dim"]  # err, err_d, q, qd, preview, prev action (+ integral in v2)
         self.observation_space = gym.spaces.Box(-np.inf, np.inf, (obs_dim,), np.float32)
         self.action_space = gym.spaces.Box(-1.0, 1.0, (6,), np.float32)
         self._np_random_seed = seed
@@ -84,7 +88,11 @@ class URTrackingEnv(gym.Env):
         # Consume the same measurement stream as UREnv.run, including samples
         # between decisions. Do not draw additional noise when building features.
         o = self._last_obs
-        obs = build_obs(o.q, o.qd, o.t, self.ref, self.prev_action)
+        integ = None
+        if self.use_integral:   # called once per decision (reset, then each step), like act()
+            self.integ = update_integral(self.integ, o.q, o.t, self.ref, 1.0 / self.rate_hz)
+            integ = self.integ
+        obs = build_obs(o.q, o.qd, o.t, self.ref, self.prev_action, integ)
         return np.nan_to_num(obs, nan=0.0, posinf=0.0, neginf=0.0)
 
     def reset(self, *, seed=None, options=None):
@@ -108,8 +116,9 @@ class URTrackingEnv(gym.Env):
                          seed=sim_seed)
         self._last_obs = self.sim.reset(self.ref.q[0])
         self.prev_action = np.zeros(6)
+        self.integ = np.zeros(6)
         self.previous_tau = None
-        self.constraint_monitor = VelocityConstraintMonitor(rate_hz=CONTROL_HZ)
+        self.constraint_monitor = VelocityConstraintMonitor(rate_hz=self.rate_hz)
         self.constraint_penalty_sum = 0.0
         self.total_stream_steps = int(round(self.ref.duration * STREAM_HZ))
         if self.total_stream_steps <= 0:
@@ -126,7 +135,7 @@ class URTrackingEnv(gym.Env):
 
         The exact objective (reward_mode="exact") puts tracking (order 1e-2..1 per episode)
         and failures (order 1e6) six or more orders of magnitude apart; PPO then only learns
-        "don't fail" (Nov 24 run: validation error rose 114 -> 140 mm). Here each 50 Hz
+        "don't fail" (Nov 24 run: validation error rose 114 -> 140 mm). Here each policy
         decision is charged 1e3 x its mean shared stream cost (m^2: 10 mm RMS -> -0.1),
         floored at -SHAPED_STEP_FLOOR; each MPC-constraint violation costs
         SHAPED_VIOLATION; a failure costs the floor for every decision left, so ending early

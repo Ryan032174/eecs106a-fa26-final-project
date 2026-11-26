@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from ..policy_interface import CONTROL_HZ, build_obs, clip_action, velocity_command
+from ..policy_interface import CONTROL_HZ, build_obs, clip_action, interface_spec, update_integral, velocity_command
 from .base import Controller
 
 
@@ -17,12 +17,15 @@ class PolicyController(Controller):
     rate_hz = CONTROL_HZ
 
     def __init__(self, policy, name: str = "PPO", obs_mean=None, obs_var=None,
-                 clip_obs: float = 10.0, eps: float = 1e-8):
+                 clip_obs: float = 10.0, eps: float = 1e-8, interface: str = "v1"):
         """obs_mean/obs_var: the training-time observation normalization
         (VecNormalize.obs_rms); without them a policy trained on normalized
         observations sees garbage."""
         self.policy = policy
         self.name = name
+        self.interface = interface
+        spec = interface_spec(interface)
+        self.rate_hz, self.use_integral = spec["rate_hz"], spec["integral"]
         # VecNormalize computes in float64, then casts the result to float32.
         # Rounding running statistics first changes inputs for low-noise joints.
         self.obs_mean = None if obs_mean is None else np.asarray(obs_mean, dtype=np.float64)
@@ -31,9 +34,14 @@ class PolicyController(Controller):
 
     def reset(self, ref):
         self.prev_action = np.zeros(6)
+        self.integ = np.zeros(6)
 
     def act(self, obs, ref):
-        o = build_obs(obs.q, obs.qd, obs.t, ref, self.prev_action)
+        integ = None
+        if self.use_integral:
+            self.integ = update_integral(self.integ, obs.q, obs.t, ref, 1.0 / self.rate_hz)
+            integ = self.integ
+        o = build_obs(obs.q, obs.qd, obs.t, ref, self.prev_action, integ)
         if self.obs_mean is not None:
             o = np.clip((o - self.obs_mean) / self.obs_std, -self.clip_obs, self.clip_obs).astype(np.float32)
         a, _ = self.policy.predict(o, deterministic=True)
@@ -75,11 +83,13 @@ def load_ppo(seed: int = 0, results_dir=None, name: str = "PPO", *,
     model = PPO.load(prefix.with_suffix(".zip"), device="cpu")
     with open(prefix.with_name(prefix.name + "_vecnorm.pkl"), "rb") as f:
         vn = pickle.load(f)
-    if model.observation_space.shape != (90,) or model.action_space.shape != (6,):
-        raise ValueError("checkpoint does not use the preserved 90-observation/6-action interface")
-    if not vn.norm_obs or vn.obs_rms.mean.shape != (90,):
-        raise ValueError("checkpoint requires matching 90-dimensional observation normalization")
+    interface = config.get("policy_interface", "v1")
+    dim = interface_spec(interface)["obs_dim"]
+    if model.observation_space.shape != (dim,) or model.action_space.shape != (6,):
+        raise ValueError(f"checkpoint does not match the {interface} {dim}-observation/6-action interface")
+    if not vn.norm_obs or vn.obs_rms.mean.shape != (dim,):
+        raise ValueError(f"checkpoint requires matching {dim}-dimensional observation normalization")
     controller = PolicyController(model, name=name, obs_mean=vn.obs_rms.mean, obs_var=vn.obs_rms.var,
-                                  clip_obs=vn.clip_obs, eps=vn.epsilon)
+                                  clip_obs=vn.clip_obs, eps=vn.epsilon, interface=interface)
     controller.benchmark_config = config
     return controller

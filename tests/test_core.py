@@ -882,3 +882,34 @@ def test_velocity_pids_get_the_shared_servo_limiter():
         r = UREnv(plant=NOMINAL, mode="velocity", seed=0).run(ctrl, ref)
         assert not r.constraint_speed.any() and not r.constraint_acceleration.any()
     assert not isinstance(make_controller("PID+g", {}, mode="torque"), Limited)
+
+
+def test_policy_interface_v2_matches_between_training_env_and_evaluation_controller():
+    """v2 (integral features, 100 Hz decisions): the training env and the PolicyController
+    used for evaluation see identical observations on the same plant/noise stream, and v1
+    keeps the original 90 features at 50 Hz."""
+    from ur7e_bench.controllers.learned import PolicyController
+    from ur7e_bench.rl_env import URTrackingEnv
+    ref = figure_eight(speed=0.5)
+    for version, dim, every in (("v1", 90, 10), ("v2", 96, 5)):
+        env = URTrackingEnv(plant=NOMINAL, randomize=False, interface=version)
+        assert env.observation_space.shape == (dim,) and env.every == every
+        obs, _ = env.reset(seed=0, options={"reference": ref, "sim_seed": 7, "speed": 0.5})
+        train_obs = [obs]
+        for k in range(30):
+            obs, *_ = env.step(np.full(6, 0.1 * np.sin(k), dtype=np.float32))
+            train_obs.append(obs)
+        seen = []
+
+        class Recorder:
+            def predict(self, features, deterministic=True):
+                seen.append(features.copy())
+                return np.full(6, 0.1 * np.sin(len(seen) - 1), dtype=np.float32), None
+
+        ctrl = PolicyController(Recorder(), interface=version)
+        from ur7e_bench.env import MEASURED_JOINT_NOISE_STD
+        UREnv(plant=NOMINAL, mode="velocity", sensor_noise_std=MEASURED_JOINT_NOISE_STD, seed=7).run(ctrl, ref)
+        assert ctrl.rate_hz == 500.0 / every
+        np.testing.assert_allclose(np.array(seen[:31]), np.array(train_obs), atol=1e-6)
+        if version == "v2":
+            assert np.any(np.abs(np.array(seen)[:, 90:]) > 0)   # integral features are live
