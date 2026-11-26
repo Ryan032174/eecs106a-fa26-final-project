@@ -31,8 +31,9 @@ class PolicyController(Controller):
         # VecNormalize computes in float64, then casts the result to float32.
         # Rounding running statistics first changes inputs for low-noise joints.
         self.obs_mean = None if obs_mean is None else np.asarray(obs_mean, dtype=np.float64)
-        self.obs_std = None if obs_var is None else np.sqrt(np.asarray(obs_var, dtype=np.float64) + eps)
-        self.clip_obs = clip_obs
+        self.obs_var = None if obs_var is None else np.asarray(obs_var, dtype=np.float64)
+        self.obs_std = None if obs_var is None else np.sqrt(self.obs_var + eps)
+        self.clip_obs, self.eps = clip_obs, eps
 
     def reset(self, ref):
         self.prev_action = np.zeros(6)
@@ -76,10 +77,8 @@ class ResidualPolicyController(PolicyController):
             raise ValueError("residual RL wraps a velocity-interface controller")
         self.base = base
         self.rate_hz = float(base.rate_hz)
-        ratio = self.rate_hz / CONTROL_HZ
-        if abs(ratio - round(ratio)) > 1e-9 or ratio < 1:
-            raise ValueError(f"base rate {self.rate_hz} Hz must be a multiple of the {CONTROL_HZ} Hz decision rate")
-        self.decide_every = int(round(ratio))
+        if self.rate_hz < CONTROL_HZ:
+            raise ValueError(f"base rate {self.rate_hz} Hz is below the {CONTROL_HZ} Hz decision rate")
         self.scale = float(scale)
         self.limiter = ServoLimiter()
         self.external_action = None
@@ -97,7 +96,7 @@ class ResidualPolicyController(PolicyController):
         self.base.reset(ref)
         self.limiter.reset(self.rate_hz)
         self.held = np.zeros(6)
-        self.calls = 0
+        self.next_decision_t = -np.inf
 
     def features(self, obs, ref):
         tracked = self.tracked_reference
@@ -108,7 +107,9 @@ class ResidualPolicyController(PolicyController):
         self.external_action = clip_action(action)
 
     def act(self, obs, ref):
-        if self.calls % self.decide_every == 0:
+        # Decide by time, every 1/CONTROL_HZ s: identical to counting base ticks in simulation
+        # (500 Hz stream), and still 50 Hz when the hardware loop runs the base at 100-125 Hz.
+        if obs.t >= self.next_decision_t - 1e-6:
             if self.external_action is not None:
                 a = self.external_action
             else:
@@ -119,7 +120,8 @@ class ResidualPolicyController(PolicyController):
                 a = clip_action(a)
             self.held = np.asarray(a, float)
             self.prev_action = self.held
-        self.calls += 1
+            self.next_decision_t = (obs.t if not np.isfinite(self.next_decision_t) else self.next_decision_t) \
+                + 1.0 / CONTROL_HZ
         u = self.limiter.apply(np.asarray(self.base.act(obs, ref), float) + self.scale * self.held, obs.qd)
         base_limiter = getattr(self.base, "limiter", None)
         if base_limiter is not None and getattr(base_limiter, "u_prev", None) is not None:

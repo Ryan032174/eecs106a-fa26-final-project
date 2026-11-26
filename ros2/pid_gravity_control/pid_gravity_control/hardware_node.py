@@ -13,6 +13,8 @@ action and switches controllers with `ros2 control switch_controllers`; on any
 exit it sends zeros and switches back.
 
   ros2 run pid_gravity_control hardware_node --ros-args -p dry_run:=false -p speed:=0.25
+  ros2 run pid_gravity_control hardware_node --ros-args -p controller:=PPO -p rate_hz:=100.0 \
+      -p policy_file:=<repo>/hardware/ppo_figure8_position_seed0.npz -p speed:=0.25
 """
 from __future__ import annotations
 
@@ -38,6 +40,7 @@ from sensor_msgs.msg import JointState
 from std_msgs.msg import Float64MultiArray
 from trajectory_msgs.msg import JointTrajectory, JointTrajectoryPoint
 
+from pid_gravity_control.build import hardware_metrics, make_controller
 from pid_gravity_control.session import AbortRun, HardwareSession
 
 JOINT_NAMES = [
@@ -55,40 +58,6 @@ def import_bench(root: str):
         raise RuntimeError(f"ur7e_bench not found under {root}; set -p bench_root:=<repo> or UR7E_BENCH_ROOT")
     if root not in sys.path:
         sys.path.insert(0, root)
-
-
-def make_controller(name: str, gains_file: str, seed: int, pid_params: dict, rate_hz: float, log):
-    from ur7e_bench.controllers.classical import VelocityPIDFeedforward
-    from ur7e_bench.controllers.pid_gravity import VelocityPIDGravity
-
-    makers = {"PID+g": VelocityPIDGravity, "VelPID+FF": VelocityPIDFeedforward}
-    if name == "MPC":
-        from ur7e_bench.controllers.mpc import VelocityMPC
-        makers["MPC"] = VelocityMPC
-    elif name == "NMPC":
-        from ur7e_bench.controllers.nmpc import TaskSpaceNMPC
-        makers["NMPC"] = TaskSpaceNMPC
-    if name not in makers:
-        raise ValueError(f"unknown controller {name!r}")
-
-    params = {}
-    if gains_file and Path(gains_file).expanduser().is_file():
-        tuned = json.loads(Path(gains_file).expanduser().read_text())
-        runs = tuned.get("controllers", {}).get(name, [])
-        match = [r for r in runs if r.get("seed") == seed]
-        if match:
-            params = dict(match[0]["best_params"])
-            log.info(f"{name}: tuned gains from {gains_file} (seed {seed}): {params}")
-    if name == "PID+g" and not params:
-        params = dict(pid_params)
-        log.info(f"PID+g: gains from ROS parameters: {params}")
-    if name == "PID+g":
-        params["rate_hz"] = rate_hz
-    ctrl = makers[name](**params)
-    if ctrl.rate_hz > rate_hz + 1e-6:
-        log.warn(f"{name} decides at {ctrl.rate_hz:.0f} Hz in sim but the node runs at {rate_hz:.0f} Hz: "
-                 "the tuned gains were not tuned for this rate. Re-tune at the hardware rate first.")
-    return ctrl
 
 
 def switch_controllers(activate: str, deactivate: str, logger) -> bool:
@@ -111,7 +80,8 @@ class HardwareNode(Node):
         super().__init__("pid_gravity_hardware")
         P = self.declare_parameter
         self.bench_root = P("bench_root", "").value or DEFAULT_BENCH_ROOT
-        self.controller_name = P("controller", "PID+g").value     # PID+g | VelPID+FF | MPC | NMPC
+        self.controller_name = P("controller", "PID+g").value     # any factory velocity name, PPO, PPO residual
+        self.policy_file = P("policy_file", "").value              # PPO / PPO residual: exported .npz
         self.gains_file = P("gains_file", "").value                # e.g. <repo>/results/tuned_gains_velocity_dr.json
         self.tuning_seed = int(P("tuning_seed", 0).value)
         self.pid_params = {
@@ -234,7 +204,7 @@ class HardwareNode(Node):
         self.wait_for_joint_states()
         ref = self.build_reference()
         ctrl = make_controller(self.controller_name, self.gains_file, self.tuning_seed,
-                               self.pid_params, self.rate_hz, log)
+                               self.pid_params, self.rate_hz, log, self.policy_file)
         session = HardwareSession(ctrl, ref, rate_hz=self.rate_hz, v_max=self.v_max, a_max=self.a_max,
                                   error_abort=np.inf if self.dry_run else self.error_abort)
         log.info(f"controller={ctrl.name} ({ctrl.rate_hz:.0f} Hz decisions) task={ref.name} "
@@ -293,35 +263,6 @@ class HardwareNode(Node):
             log.warn(f"metrics skipped: {exc}")
         dts = 1e3 * data["dt"][1:]
         log.info(f"loop dt median {np.median(dts):.2f} ms, p99 {np.percentile(dts, 99):.2f} ms")
-
-
-def hardware_metrics(data: dict, ref, controller: str, rate_hz: float) -> dict:
-    """The benchmark's own tracking_metrics, on the logged hardware run.
-    TCP poses come from the nominal model's forward kinematics of the measured q."""
-    import mujoco
-
-    from ur7e_bench.metrics import tracking_metrics
-    from ur7e_bench.model import NOMINAL, build_model
-
-    m = build_model(NOMINAL)
-    d = mujoco.MjData(m)
-    sid = m.site("tcp").id
-    tcp, tcp_R = [], []
-    for q in data["q"]:
-        d.qpos[:] = q
-        mujoco.mj_kinematics(m, d)
-        tcp.append(d.site_xpos[sid].copy())
-        tcp_R.append(d.site_xmat[sid].reshape(3, 3).copy())
-    r = SimpleNamespace(
-        t=data["t"], q=data["q"], q_ref=data["q_ref"], tcp=np.array(tcp),
-        tcp_ref=np.array([ref.p[ref.index(t)] for t in data["t"]]),
-        tcp_R=np.array(tcp_R), tcp_R_ref=getattr(ref, "R", None),
-        tau=data["cmd"],  # velocity commands: "effort" columns are in rad/s here
-        saturated=np.zeros(len(data["t"]), dtype=bool),
-        compute_s=data["compute_s"][data["compute_s"] > 0] if np.any(data["compute_s"] > 0) else np.zeros(1),
-        controller=controller, mode="velocity", rate_hz=rate_hz,
-    )
-    return tracking_metrics(r)
 
 
 def main(args=None) -> None:

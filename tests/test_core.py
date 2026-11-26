@@ -963,3 +963,30 @@ def test_residual_rl_env_matches_evaluation_controller():
         ResidualPolicyController(make_controller(base_name, params), Zero()), ref)
     rb = UREnv(plant=NOMINAL, mode="velocity", seed=3).run(make_controller(base_name, params), ref)
     np.testing.assert_allclose(r0.q, rb.q, atol=1e-9)
+
+
+def test_numpy_policy_matches_mlp_and_hardware_rehearsal_runs(tmp_path):
+    """The NumPy actor reproduces an MLP forward pass (tanh, clipped mean), an exported .npz
+    loads as the benchmark's PolicyController, and the hardware rehearsal (node code path:
+    build.make_controller + HardwareSession) completes PID+g on the slow figure-8."""
+    import json
+    import sys
+    from ur7e_bench.controllers.numpy_policy import NumpyMLPPolicy, load_policy_npz
+    rng = np.random.default_rng(0)
+    w = [rng.normal(size=(8, 90)) * 0.1, rng.normal(size=(8, 8)) * 0.1, rng.normal(size=(6, 8))]
+    b = [rng.normal(size=8) * 0.1, rng.normal(size=8) * 0.1, rng.normal(size=6)]
+    pol = NumpyMLPPolicy(w, b, "tanh")
+    x = rng.normal(size=90)
+    expect = np.clip(w[2] @ np.tanh(w[1] @ np.tanh(w[0] @ x + b[0]) + b[1]) + b[2], -1, 1)
+    np.testing.assert_allclose(pol.predict(x)[0], expect, atol=1e-6)
+    path = tmp_path / "p.npz"
+    np.savez(path, n_layers=3, activation="tanh", obs_mean=np.zeros(90), obs_var=np.ones(90), clip_obs=10.0,
+             eps=1e-8, config_json=json.dumps({"task": "figure8", "cost": "position", "seed": 0}),
+             **{f"w{i}": wi for i, wi in enumerate(w)}, **{f"b{i}": bi for i, bi in enumerate(b)})
+    ctrl = load_policy_npz(path)
+    assert ctrl.name == "PPO" and ctrl.rate_hz == 50.0
+
+    sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "scripts"))
+    from hw_rehearse import rehearse
+    r = rehearse("PID+g", gains_file="", task="figure8", speed=0.25, rate_hz=100.0, quiet=True)
+    assert not r["aborted"] and r["ee_rmse_mm"] < 5.0 and r["max_cmd"] <= 1.0 + 1e-9

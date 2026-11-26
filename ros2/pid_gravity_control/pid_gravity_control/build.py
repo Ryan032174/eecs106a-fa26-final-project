@@ -1,0 +1,118 @@
+"""ROS-free pieces of the hardware node: building controllers and scoring a logged run.
+
+Kept out of hardware_node.py (which needs rclpy) so scripts/hw_rehearse.py can run the
+exact same code path against the simulator on a laptop or in the lab container.
+"""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from types import SimpleNamespace
+
+import numpy as np
+
+POLICY_NAMES = ("PPO", "PPO residual")
+
+
+def make_controller(name: str, gains_file: str, seed: int, pid_params: dict, rate_hz: float, log,
+                    policy_file: str = ""):
+    """PPO / PPO residual from an exported .npz (policy_file, NumPy only), any velocity controller
+    of the benchmark factory from gains_file (incl. "(feasible ref)" and PID+ModelFF), or the
+    original PID+g / VelPID+FF / MPC / NMPC path."""
+    if name in POLICY_NAMES:
+        from ur7e_bench.controllers.numpy_policy import load_policy_npz
+        from ur7e_bench.policy_interface import CONTROL_HZ
+        if not policy_file or not Path(policy_file).expanduser().is_file():
+            raise ValueError(f"{name} needs -p policy_file:=<exported .npz> (scripts/export_policy.py)")
+        ctrl = load_policy_npz(Path(policy_file).expanduser(), name=name, base_rate_hz=rate_hz)
+        cfg = ctrl.benchmark_config
+        if name == "PPO" and abs(rate_hz / CONTROL_HZ - round(rate_hz / CONTROL_HZ)) > 1e-9:
+            raise ValueError(f"PPO decides at {CONTROL_HZ:.0f} Hz: use a loop rate that is a multiple "
+                             f"(e.g. -p rate_hz:=100.0), not {rate_hz:.0f} Hz")
+        log.info(f"{name}: {policy_file} (task {cfg['task']}/{cfg['cost']}, seed {cfg['seed']}"
+                 + (f", base {cfg['residual_base']} re-rated to {rate_hz:.0f} Hz" if cfg.get("residual_base") else "")
+                 + ")")
+        return ctrl
+
+    from ur7e_bench.controllers.factory import NAMES as FACTORY_NAMES
+    if name in FACTORY_NAMES and name not in ("PID+g", "VelPID+FF", "MPC", "NMPC"):
+        import inspect
+        from ur7e_bench.controllers.factory import CLASSES, make_controller as factory_make
+        if not gains_file or not Path(gains_file).expanduser().is_file():
+            raise ValueError(f"{name} needs -p gains_file:=<results/tuned_gains_velocity_dr*.json>")
+        runs = json.loads(Path(gains_file).expanduser().read_text()).get("controllers", {}).get(name, [])
+        match = [r for r in runs if r.get("seed") == seed]
+        if not match:
+            raise ValueError(f"{name} seed {seed} not in {gains_file}")
+        params = dict(match[0]["best_params"])
+        base = name.replace(" (feasible ref)", "")
+        if "rate_hz" in inspect.signature(CLASSES[base]).parameters:
+            tuned = float(params.get("rate_hz", 500.0 if base == "PID+ModelFF" else rate_hz))
+            if abs(tuned - rate_hz) > 1e-6:
+                log.warn(f"{name} was tuned at {tuned:.0f} Hz; running it at the loop rate {rate_hz:.0f} Hz")
+            params["rate_hz"] = rate_hz
+        log.info(f"{name}: tuned gains from {gains_file} (seed {seed}): {params}")
+        return factory_make(name, params)
+
+    from ur7e_bench.controllers.classical import VelocityPIDFeedforward
+    from ur7e_bench.controllers.pid_gravity import VelocityPIDGravity
+
+    makers = {"PID+g": VelocityPIDGravity, "VelPID+FF": VelocityPIDFeedforward}
+    if name == "MPC":
+        from ur7e_bench.controllers.mpc import VelocityMPC
+        makers["MPC"] = VelocityMPC
+    elif name == "NMPC":
+        from ur7e_bench.controllers.nmpc import TaskSpaceNMPC
+        makers["NMPC"] = TaskSpaceNMPC
+    if name not in makers:
+        raise ValueError(f"unknown controller {name!r}")
+
+    params = {}
+    if gains_file and Path(gains_file).expanduser().is_file():
+        tuned = json.loads(Path(gains_file).expanduser().read_text())
+        runs = tuned.get("controllers", {}).get(name, [])
+        match = [r for r in runs if r.get("seed") == seed]
+        if match:
+            params = dict(match[0]["best_params"])
+            log.info(f"{name}: tuned gains from {gains_file} (seed {seed}): {params}")
+    if name == "PID+g" and not params:
+        params = dict(pid_params)
+        log.info(f"PID+g: gains from ROS parameters: {params}")
+    if name == "PID+g":
+        params["rate_hz"] = rate_hz
+    ctrl = makers[name](**params)
+    if ctrl.rate_hz > rate_hz + 1e-6:
+        log.warn(f"{name} decides at {ctrl.rate_hz:.0f} Hz in sim but the node runs at {rate_hz:.0f} Hz: "
+                 "the tuned gains were not tuned for this rate. Re-tune at the hardware rate first.")
+    return ctrl
+
+
+def hardware_metrics(data: dict, ref, controller: str, rate_hz: float) -> dict:
+    """The benchmark's own tracking_metrics, on the logged hardware run.
+    TCP poses come from the nominal model's forward kinematics of the measured q."""
+    import mujoco
+
+    from ur7e_bench.metrics import tracking_metrics
+    from ur7e_bench.model import NOMINAL, build_model
+
+    m = build_model(NOMINAL)
+    d = mujoco.MjData(m)
+    sid = m.site("tcp").id
+    tcp, tcp_R = [], []
+    for q in data["q"]:
+        d.qpos[:] = q
+        mujoco.mj_kinematics(m, d)
+        tcp.append(d.site_xpos[sid].copy())
+        tcp_R.append(d.site_xmat[sid].reshape(3, 3).copy())
+    r = SimpleNamespace(
+        t=data["t"], q=data["q"], q_ref=data["q_ref"], tcp=np.array(tcp),
+        tcp_ref=np.array([ref.p[ref.index(t)] for t in data["t"]]),
+        tcp_R=np.array(tcp_R), tcp_R_ref=getattr(ref, "R", None),
+        tau=data["cmd"],  # velocity commands: "effort" columns are in rad/s here
+        saturated=np.zeros(len(data["t"]), dtype=bool),
+        compute_s=data["compute_s"][data["compute_s"] > 0] if np.any(data["compute_s"] > 0) else np.zeros(1),
+        controller=controller, mode="velocity", rate_hz=rate_hz,
+    )
+    return tracking_metrics(r)
+
+

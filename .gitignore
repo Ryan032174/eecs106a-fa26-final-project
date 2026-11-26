@@ -33,3 +33,4 @@ team.bundle
 *.bundle
 results/tensorboard/
 results/videos/
+hardware/
