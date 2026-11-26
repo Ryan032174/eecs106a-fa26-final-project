@@ -1,0 +1,146 @@
+"""Record controller rollouts as GIF/MP4 clips for slides (offscreen, no window needed).
+
+Same simulation as view.py (same gains, noise, plant), rendered offscreen with the
+reference path (green) and the tool's actual path (red) drawn in, plus a caption with
+the controller name and its live L2 position error. Give several controllers to put
+them side by side in one clip, all on the same plant, noise stream and reference.
+
+    python scripts/record.py --controllers "MPC (feasible ref)" NMPC --task wrist --cost pose
+    python scripts/record.py --controllers MPC PPO --magnify 20
+    python scripts/record.py --controllers "MPC (feasible ref)" PPO --task wrist --cost pose \\
+        --ppo-dir results/ppo_wrist_pose
+    python scripts/record.py --mode torque --controllers CTC "MPC (feasible ref)" --task wrist --cost pose
+
+Output: results/videos/<name>.gif (always; Pillow ships with matplotlib) and .mp4 when
+imageio + imageio-ffmpeg are installed (pip install imageio imageio-ffmpeg).
+--magnify N draws the actual path N times further from the reference than it really is
+(errors are fractions of a millimetre; the caption always shows the true error).
+"""
+from __future__ import annotations
+
+import argparse
+import pathlib
+import sys
+
+import numpy as np
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(ROOT / "scripts"))
+
+from view import ACT_RGBA, REF_RGBA, add_floor, add_path, make_controller, path_segments, simulate  # noqa: E402
+from ur7e_bench.controllers.factory import NAMES, TORQUE_NAMES  # noqa: E402
+from ur7e_bench.metrics import tracking_metrics  # noqa: E402
+from ur7e_bench.references import TASKS  # noqa: E402
+
+
+def render_rollout(env, r, width, height, fps, magnify, slowmo):
+    """Frames (H, W, 3) of one rollout and the matching sample indices."""
+    import mujoco
+    actual = r.tcp_ref + magnify * (r.tcp - r.tcp_ref)
+    ref_segs, act_segs = path_segments(r.tcp_ref), path_segments(actual)
+    dt = float(np.median(np.diff(r.t)))
+    stride = max(1, int(round(1.0 / (fps * dt * slowmo))))
+    idx = list(range(0, len(r.t), stride))
+    cam = mujoco.MjvCamera()
+    cam.lookat[:] = 0.6 * r.tcp_ref.mean(axis=0) + 0.4 * np.array([0.0, 0.0, 0.4])   # path, with the arm in view
+    cam.distance, cam.azimuth, cam.elevation = 1.15, 150.0, -18.0
+    frames = []
+    with mujoco.Renderer(env.model, height, width) as renderer:
+        for k in idx:
+            env.data.qpos[:] = r.q[k]
+            mujoco.mj_forward(env.model, env.data)
+            renderer.update_scene(env.data, camera=cam)
+            scn = renderer.scene
+            add_floor(scn)
+            add_path(scn, ref_segs, REF_RGBA)
+            add_path(scn, act_segs[: max(1, int(len(act_segs) * k / len(r.t)))], ACT_RGBA)
+            frames.append(renderer.render().copy())
+    return frames, idx
+
+
+def caption(img, lines):
+    from PIL import Image, ImageDraw, ImageFont
+    im = Image.fromarray(img)
+    draw = ImageDraw.Draw(im)
+    try:
+        font = ImageFont.truetype("arial.ttf", max(14, im.height // 28))
+    except OSError:
+        font = ImageFont.load_default()
+    y = 8
+    for text in lines:
+        draw.text((11, y + 1), text, fill=(0, 0, 0), font=font)
+        draw.text((10, y), text, fill=(240, 239, 236), font=font)
+        y += int(font.size * 1.3) if hasattr(font, "size") else 14
+    return np.asarray(im)
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("--mode", default="velocity", choices=("velocity", "torque"))
+    ap.add_argument("--controllers", nargs="+", default=["MPC"],
+                    help="one or more of: " + ", ".join(sorted(set(NAMES + TORQUE_NAMES)) + ["PPO"]))
+    ap.add_argument("--task", default="figure8", choices=sorted(TASKS))
+    ap.add_argument("--cost", default="position", choices=("position", "pose"))
+    ap.add_argument("--speed", type=float, default=1.0)
+    ap.add_argument("--payload", type=float, default=0.0, help="unmodeled extra payload, kg")
+    ap.add_argument("--tuning-seed", type=int, default=0)
+    ap.add_argument("--ppo-seed", type=int, default=0)
+    ap.add_argument("--ppo-dir", type=pathlib.Path, default=None)
+    ap.add_argument("--magnify", type=float, default=1.0)
+    ap.add_argument("--slowmo", type=float, default=1.0, help="play this many times slower than real time")
+    ap.add_argument("--fps", type=int, default=25)
+    ap.add_argument("--width", type=int, default=640, help="width of each controller's panel")
+    ap.add_argument("--height", type=int, default=480)
+    ap.add_argument("--out", help="file name without extension (default from the settings)")
+    args = ap.parse_args()
+
+    known = set(NAMES + TORQUE_NAMES) | {"PPO"}
+    for name in args.controllers:
+        if name not in known:
+            raise SystemExit(f"unknown controller {name!r}")
+        if name == "PPO" and args.mode != "velocity":
+            raise SystemExit("PPO is trained on the velocity interface only")
+
+    panels = []
+    for name in args.controllers:
+        ctrl = make_controller(name, args.task, args.cost, args.tuning_seed, args.ppo_seed, args.mode,
+                               args.ppo_dir)
+        env, r = simulate(ctrl, args.task, args.speed, args.payload, mode=args.mode)
+        m = tracking_metrics(r)
+        status = f"FAILED at {r.t[-1]:.2f} s ({r.failure_reason})" if r.failed else \
+            f"RMSE {m['ee_rmse_mm']:.2f} mm, {m.get('ori_rms_deg', float('nan')):.2f} deg"
+        print(f"{name}: {status}")
+        frames, idx = render_rollout(env, r, args.width, args.height, args.fps, args.magnify, args.slowmo)
+        err_mm = 1e3 * np.linalg.norm(r.tcp - r.tcp_ref, axis=1)   # L2 position error per sample
+        title = f"{name}" + (f"  (path error drawn x{args.magnify:g})" if args.magnify != 1 else "")
+        frames = [caption(f, [title, f"error (L2) {err_mm[k]:.2f} mm", status]) for f, k in zip(frames, idx)]
+        panels.append(frames)
+
+    n = max(len(p) for p in panels)
+    panels = [p + [p[-1]] * (n - len(p)) for p in panels]          # a failed run holds its last frame
+    clip = [np.concatenate([p[i] for p in panels], axis=1) for i in range(n)]
+    clip += [clip[-1]] * args.fps                                   # hold the end for 1 s
+
+    out_dir = ROOT / "results" / "videos"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    stem = args.out or "_".join([args.mode, args.task, args.cost, f"{args.speed:g}x"]
+                                + [c.replace(" (feasible ref)", "-feas").replace("+", "p") for c in args.controllers]
+                                + ([f"payload{args.payload:g}"] if args.payload else []))
+    from PIL import Image
+    gif = out_dir / f"{stem}.gif"
+    images = [Image.fromarray(f) for f in clip]
+    images[0].save(gif, save_all=True, append_images=images[1:], duration=int(1000 / args.fps), loop=0)
+    print("saved", gif.relative_to(ROOT))
+    try:
+        import imageio.v2 as imageio
+        mp4 = out_dir / f"{stem}.mp4"
+        imageio.mimsave(mp4, clip, fps=args.fps, macro_block_size=1)
+        print("saved", mp4.relative_to(ROOT))
+    except Exception as exc:  # imageio-ffmpeg missing: GIF only
+        print(f"(no MP4: {type(exc).__name__}; pip install imageio imageio-ffmpeg for MP4)")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

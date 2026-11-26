@@ -52,6 +52,8 @@ FILES = {
     "scripts/check_commit.py": ("Pre-commit safety check", ["main"]),
     "scripts/plot_convergence.py": ("Plot tuning convergence", ["plot", "main"]),
     "scripts/reproduce.py": ("Regenerate every result in results/ from the code", ["TUNE", "EVAL", "main"]),
+    "scripts/make_figures.py": ("Presentation figures and summary tables", ["main", "load_metrics"]),
+    "scripts/record.py": ("Record controller rollouts as GIF/MP4", ["main", "render_rollout"]),
     "scripts/view.py": ("Watch a tuned controller track a task in the MuJoCo 3D viewer", ["main", "simulate", "add_path"]),
     "scripts/hw_record.py": ("Record /joint_states from the lab UR7e", ["main"]),
     "scripts/hw_step_test.py": ("Play a single-joint velocity step plan", ["main"]),

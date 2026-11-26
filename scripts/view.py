@@ -9,6 +9,7 @@ evaluate_velocity.py, then replays it in a MuJoCo window with the reference path
     python scripts/view.py --controller VelPID+FF --payload 2.0  # unmodeled +2 kg
     python scripts/view.py --controller "MPC (feasible ref)" --task wrist --cost pose
     python scripts/view.py --controller PPO --ppo-seed 0         # trained PPO policy
+    python scripts/view.py --controller PPO --task wrist --cost pose --ppo-dir results/ppo_wrist_pose
     python scripts/view.py --slowmo 4 --loop                     # 4x slower, repeat
     python scripts/view.py --mode torque --controller CTC        # torque interface (simulation only)
 
@@ -44,10 +45,11 @@ def gains_file(task: str, cost: str, mode: str = "velocity") -> pathlib.Path:
     return ROOT / "results" / f"tuned_gains_{mode}_dr{sfx}.json"
 
 
-def make_controller(name: str, task: str, cost: str, seed_index: int, ppo_seed: int, mode: str = "velocity"):
+def make_controller(name: str, task: str, cost: str, seed_index: int, ppo_seed: int, mode: str = "velocity",
+                    ppo_dir=None):
     if name == "PPO":
         from ur7e_bench.controllers.learned import load_ppo
-        return load_ppo(ppo_seed)
+        return load_ppo(ppo_seed, ppo_dir, expected_task=task, expected_cost=cost)
     path = gains_file(task, cost, mode)
     if not path.exists():
         raise SystemExit(f"{path.name} not found: run scripts/tune.py --mode {mode} --dr 6 "
@@ -103,6 +105,8 @@ def main():
     ap.add_argument("--payload", type=float, default=0.0, help="unmodeled extra payload, kg")
     ap.add_argument("--tuning-seed", type=int, default=0, help="which tuning seed's gains (0, 1, 2)")
     ap.add_argument("--ppo-seed", type=int, default=0)
+    ap.add_argument("--ppo-dir", type=pathlib.Path, default=None,
+                    help="folder with ppo_seed<N>.zip (default results/; e.g. results/ppo_wrist_pose)")
     ap.add_argument("--slowmo", type=float, default=1.0, help="replay this many times slower")
     ap.add_argument("--magnify", type=float, default=1.0, help="exaggerate the drawn tracking error")
     ap.add_argument("--loop", action="store_true", help="replay until the window is closed")
@@ -110,7 +114,8 @@ def main():
 
     if args.controller == "PPO" and args.mode != "velocity":
         raise SystemExit("PPO is trained on the velocity interface only")
-    ctrl = make_controller(args.controller, args.task, args.cost, args.tuning_seed, args.ppo_seed, args.mode)
+    ctrl = make_controller(args.controller, args.task, args.cost, args.tuning_seed, args.ppo_seed, args.mode,
+                           args.ppo_dir)
     env, r = simulate(ctrl, args.task, args.speed, args.payload, mode=args.mode)
     if r.failed:
         print(f"episode ended early at t = {r.t[-1]:.2f} s: {r.failure_reason} (shared failure rule; "

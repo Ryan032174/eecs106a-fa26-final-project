@@ -113,6 +113,18 @@ python scripts/view.py --controller VelPID+FF --payload 2.0 --magnify 20 --slowm
 python scripts/view.py --mode torque --controller CTC --task wrist   # torque interface
 ```
 
+Wrist-task PPO policies live in their own folder: add `--ppo-dir results/ppo_wrist_pose`.
+
+## Figures and clips for slides
+
+```bash
+python scripts/make_figures.py      # results/figures/: headline, error vs speed, robustness, PPO training, summary tables
+python scripts/record.py --controllers "MPC (feasible ref)" NMPC --task wrist --cost pose
+python scripts/record.py --controllers MPC PPO --magnify 20          # side by side, error drawn x20
+```
+
+`record.py` writes `results/videos/*.gif` (and `.mp4` with `pip install imageio imageio-ffmpeg`); videos are not committed.
+
 Green is the reference path, red the tool's actual path (`--magnify` exaggerates the
 error, which is millimetres). The metrics print in the terminal.
 
