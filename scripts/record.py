@@ -2,7 +2,9 @@
 
 Same simulation as view.py (same gains, noise, plant), rendered offscreen with the
 reference path (green) and the tool's actual path (red) drawn in, plus a caption with
-the controller name and its live L2 position error. Give several controllers to put
+the controller name and its live L2 position error and tool tilt. When the task has a
+target orientation, the tool axis is drawn too (0.1 m long, the pose cost's lever arm):
+target grey, actual amber, so a tilted tool shows as two diverging sticks. Give several controllers to put
 them side by side in one clip, all on the same plant, noise stream and reference.
 
     python scripts/record.py --controllers "MPC (feasible ref)" NMPC --task wrist --cost pose
@@ -34,6 +36,19 @@ from ur7e_bench.metrics import tracking_metrics  # noqa: E402
 from ur7e_bench.references import TASKS  # noqa: E402
 
 
+AXIS_LEN = 0.1   # m: drawn tool-axis length, equal to the pose cost's orientation lever
+AXIS_REF_RGBA = np.array([0.85, 0.85, 0.85, 1.0], dtype=np.float32)   # target tool axis: light grey
+AXIS_ACT_RGBA = np.array([0.93, 0.63, 0.0, 1.0], dtype=np.float32)    # actual tool axis: amber
+
+
+def tilt_deg(r):
+    """Per-sample orientation error angle (deg) between the TCP frame and its target, or None."""
+    if r.tcp_R is None or r.tcp_R_ref is None:
+        return None
+    rel = np.einsum("ij,nik->njk", np.asarray(r.tcp_R_ref), r.tcp_R)      # R_ref^T R
+    return np.degrees(np.arccos(np.clip((np.trace(rel, axis1=1, axis2=2) - 1) / 2, -1, 1)))
+
+
 def auto_camera(path, azimuth=None, elevation=None, distance=None):
     """Look at the path face-on (along its plane's normal, from outside the robot), framed tightly."""
     import mujoco
@@ -57,6 +72,12 @@ def render_rollout(env, r, width, height, fps, magnify, slowmo, cam=None):
     import mujoco
     actual = r.tcp_ref + magnify * (r.tcp - r.tcp_ref)
     ref_segs, act_segs = path_segments(r.tcp_ref), path_segments(actual)
+    has_ori = r.tcp_R is not None and r.tcp_R_ref is not None
+    if has_ori:
+        z_ref = np.asarray(r.tcp_R_ref)[:, 2]                 # tool axis = TCP site z
+        z_act = r.tcp_R[:, :, 2]
+        z_draw = z_ref + magnify * (z_act - z_ref)             # same exaggeration as the path
+        z_draw /= np.linalg.norm(z_draw, axis=1, keepdims=True)
     dt = float(np.median(np.diff(r.t)))
     stride = max(1, int(round(1.0 / (fps * dt * slowmo))))
     idx = list(range(0, len(r.t), stride))
@@ -71,6 +92,10 @@ def render_rollout(env, r, width, height, fps, magnify, slowmo, cam=None):
             add_floor(scn)
             add_path(scn, ref_segs, REF_RGBA)
             add_path(scn, act_segs[: max(1, int(len(act_segs) * k / len(r.t)))], ACT_RGBA)
+            if has_ori:   # tool axis, AXIS_LEN long (= the pose cost's lever): target grey, actual amber
+                tip = actual[k]
+                add_path(scn, [(tip, tip + AXIS_LEN * z_ref)], AXIS_REF_RGBA, width=0.004)
+                add_path(scn, [(tip, tip + AXIS_LEN * z_draw[k])], AXIS_ACT_RGBA, width=0.004)
             frames.append(renderer.render().copy())
     return frames, idx
 
@@ -122,21 +147,29 @@ def main():
         if name == "PPO" and args.mode != "velocity":
             raise SystemExit("PPO is trained on the velocity interface only")
 
-    panels = []
+    runs = []
     for name in args.controllers:
         ctrl = make_controller(name, args.task, args.cost, args.tuning_seed, args.ppo_seed, args.mode,
                                args.ppo_dir)
         env, r = simulate(ctrl, args.task, args.speed, args.payload, mode=args.mode)
+        runs.append((name, env, r))
+    # one camera for every panel, framed on the longest (completed) reference
+    longest = max((r for _, _, r in runs), key=lambda r: len(r.t))
+    cam = auto_camera(longest.tcp_ref, args.azimuth, args.elevation,
+                      args.distance if args.distance else (1.6 if args.wide else None))
+    panels = []
+    for name, env, r in runs:
         m = tracking_metrics(r)
         status = f"FAILED at {r.t[-1]:.2f} s ({r.failure_reason})" if r.failed else \
             f"RMSE {m['ee_rmse_mm']:.2f} mm, {m.get('ori_rms_deg', float('nan')):.2f} deg"
         print(f"{name}: {status}")
-        cam = auto_camera(r.tcp_ref, args.azimuth, args.elevation,
-                          args.distance if args.distance else (1.6 if args.wide else None))
         frames, idx = render_rollout(env, r, args.width, args.height, args.fps, args.magnify, args.slowmo, cam)
         err_mm = 1e3 * np.linalg.norm(r.tcp - r.tcp_ref, axis=1)   # L2 position error per sample
-        title = f"{name}" + (f"  (path error drawn x{args.magnify:g})" if args.magnify != 1 else "")
-        frames = [caption(f, [title, f"error (L2) {err_mm[k]:.2f} mm", status]) for f, k in zip(frames, idx)]
+        title = f"{name}" + (f"  (errors drawn x{args.magnify:g})" if args.magnify != 1 else "")
+        tilt = tilt_deg(r)
+        live = (lambda k, e=err_mm, a=tilt: f"error (L2) {e[k]:.2f} mm, tilt {a[k]:.2f} deg") if tilt is not None \
+            else (lambda k, e=err_mm: f"error (L2) {e[k]:.2f} mm")
+        frames = [caption(f, [title, live(k), status]) for f, k in zip(frames, idx)]
         panels.append(frames)
 
     n = max(len(p) for p in panels)
