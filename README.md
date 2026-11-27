@@ -211,30 +211,65 @@ recovers completed returns of `-10000 * episode_cost`. All benchmark controllers
 share failure guards; failure padding prevents avoiding future penalties by
 ending an episode early. See the protocol for bounds, units and run commands.
 
-## Current results (simulation, velocity interface, Nov 23, tuned to convergence)
+## Current results (simulation, frozen Nov 26)
 
-Medians over 3 tuning seeds, held-out randomized plants, speed 1.0x. Position = L2 RMSE of
-the tool position, orientation = RMS angle error:
+Protocol: every controller tuned to convergence on the same 6 randomized plants per tuning
+seed (3 seeds) under the shared objective (stream cost + MPC-constraint penalty 1000 + failure
+rule); PPO trained on the same plant distribution and speeds. Reported: median over seeds of
+the mean over held-out plants, **L2 RMSE of the tool position** (mm) and RMS orientation angle
+(deg); FAIL = any held-out episode broke the shared failure rule. Full tables:
+`results/figures/summary_velocity.md`, `summary_torque.md`; figures: `python scripts/make_figures.py`.
 
-| Task / cost | PID+FF | PID+FF (feasible ref) | MPC | MPC (feasible ref) | NMPC |
-|---|---|---|---|---|---|
-| figure8 / position | 0.72 mm | 0.73 mm | 0.40 mm | 0.33 mm | 0.52 mm |
-| wrist / pose | 18.2 mm, 6.2 deg | 1.07 mm, 1.5 deg | 15.5 mm, 5.8 deg | 0.66 mm, 1.4 deg | 0.70 mm, 1.3 deg |
+**Velocity interface (hardware path), speed 1.0x:**
 
-* **Headline.** NMPC's large lead on the wrist task came from the reference the joint-space
-  controllers were given, not from the controller. Given a feasible joint reference (same
-  task, same scoring), linear MPC matches NMPC (0.66 mm / 1.4 deg vs 0.70 mm / 1.3 deg) and
-  PID+FF is within about 1.5x. This is the "properly applied baseline" effect of Kunapuli et al.
-* With an unmodeled +2 kg payload all controllers stay stable; the feasible-reference
-  MPC and NMPC stay under 1.1 mm.
-* Seed 1's six training plants are harder for every controller (its tuned cost is 5-7x the
-  others'), so cost differences between seeds are about the plants, not the tuning.
-* figure8 MPC/NMPC above still used the narrower search ranges (velocity weight <= 0.1, NMPC
-  50 Hz only). A partial re-tune with the widened ranges cut MPC's cost by 2.7x on seed 0, so
-  these two will improve after the full re-run.
-* Torque interface: implemented (PID+FF, CTC, MPC, NMPC and feasible-ref variants) and
-  tested; not yet tuned to convergence (`reproduce.py --only torque`).
-* PPO policies trained before Nov 23 used the old noise and TCP: retrain before comparing.
+| Controller | figure8 / position | wrist / pose |
+|---|---|---|
+| MPC (feasible ref) | **0.21** | **0.64 mm, 1.44 deg** |
+| NMPC (task space) | 0.46 | 0.62 mm, 1.27 deg |
+| MPC (raw IK reference) | 0.33 | 15.4 mm, 5.8 deg |
+| PID+g (feasible ref) | 0.45 | 3.55 mm |
+| PID+ModelFF (feasible ref) | 0.54 | 2.77 mm |
+| VelPID+FF (feasible ref) | 0.73 | 4.40 mm |
+| PID-type, raw reference | 0.39-0.72 | FAIL |
+| PPO residual on PID+ModelFF (feasible ref) | 0.52 | 2.66 mm |
+| PPO | 6.58 | FAIL (27.5 mm at 0.25x) |
+
+**Torque interface (simulation only), speed 1.0x:**
+
+| Controller | figure8 / position | wrist / pose |
+|---|---|---|
+| MPC (feasible ref) | **0.22** | **0.62** |
+| NMPC | 0.37 | 0.88 |
+| PID+FF / PID+g / CTC (feasible ref) | 0.53-0.56 | 0.70-0.73 |
+| PID+FF / PID+g / CTC (raw reference) | 0.49-0.54 | FAIL |
+
+**Findings**
+
+* **Properly applied model-based control wins.** On the hard task the best controllers are
+  MPC on a feasible plan and NMPC (tied); PPO is 10-40x worse and fails at full speed.
+  NMPC's earlier lead came from the infeasible reference the joint-space controllers were
+  given, not from the controller.
+* **Residual RL is a complement, not a replacement.** A PPO correction on top of PID+ModelFF
+  improves it 4-11 % on the figure-8 and 4-6 % on the fast part of the wrist task, removes the
+  base's one +2 kg failure, but adds error where the base is already accurate (+40 % on the
+  slow wrist runs). It stays well behind MPC.
+* **More PPO did not help:** 10M steps on the figure-8 ended where 3M did (about 3.9 mm
+  validation); an integral-feature / 100 Hz interface (v2) was worse (13.3 mm). The wrist PPO
+  was still improving at 3M; a 10M run is pending.
+* With an unmodeled +2 kg payload, MPC (feasible ref) stays under 1 mm everywhere. Tuned CTC
+  fails on one seed (its tuner chose a very large integral limit); reported as found, the
+  protocol was frozen before this test was looked at.
+
+**How the baseline can be sabotaged (each measured in this repo):**
+
+| Pitfall | Before | After |
+|---|---|---|
+| Infeasible joint reference (wrist, 1.7x the speed limit) | MPC 15.4 mm | 0.64 mm on a feasible plan |
+| No constraint handling under the shared penalty | PID-type 20-80 mm (Nov 25) | 0.2-4.4 mm with the shared servo limiter |
+| Placeholder sensor noise (1e-4 rad) | PID "unstable" on 2 of 3 seeds with +2 kg | stable with the measured 1.5e-5 rad |
+| Badly scaled RL reward | PPO 114 mm, not learning | 4-6.6 mm with the shaped reward |
+
+The last row is the same effect in the other direction: fairness applies to the RL baseline too.
 
 ## Model parameters: measured vs placeholder
 
@@ -286,8 +321,8 @@ PolyScope 5.23+ (version on the pendant still to be checked).
 
 * The simulator streams commands at 500 Hz with a pi rad/s cap; the course path is about 100 Hz from Python with a 1 rad/s cap.
 * The velocity-servo model (50 rad/s, 4 ms, 40 rad/s^2) is a placeholder until step tests.
-* All results in this README predate the Nov 24 merge (Hand-E model, shared failure rule, constraint penalty in every objective): re-run `reproduce.py --jobs 7`, which also trains PPO (3 seeds) and evaluates it with the classical controllers.
-* The constraint penalty (1000 per violated joint limit per 20 ms) dominates the tracking cost by orders of magnitude, so tuning first removes violations, then tracks. PID controllers can only do that with softer gains; MPC enforces the limits by construction. Whether every controller (and PPO) should get the same command limiter instead is open (team).
+* The constraint penalty (1000 per violated joint limit per 20 ms) dominates the tracking cost; every velocity controller therefore runs behind the same servo limiter MPC enforces (`controllers/limiter.py`, decided Nov 25).
+* Hardware: `docs/HARDWARE_KIT.md` (NumPy policy export, node support for every controller, `scripts/hw_rehearse.py`). Nothing has run on the arm yet.
 * PPO trains on the velocity interface only (circle, figure-8 or wrist; position or pose cost); no torque-mode RL env yet.
 * Units of `/joint_states` effort are unverified (probably motor current).
 * `hw_record.py` and `hw_step_test.py` have not yet run on the real ROS setup: start with `--dry-run`.
