@@ -219,7 +219,7 @@ ls -l pose_*_joints.txt
 
 You should see 5 files, none of size 0.
 
-You don't need to fill in the CSV at the lab. Send Claude the five joint files and the five tf2_echo photos, and Claude will build the CSV and run the check.
+You don't need to fill in the CSV at the lab. Send Ryan the five joint files and the five tf2_echo photos, and he will build the CSV and run the check.
 
 ---
 
@@ -267,13 +267,13 @@ ls -l lab_1123.tgz
 
 ---
 
-## What to send Claude afterwards
+## What to send Ryan afterwards
 
 - `lab_1123.tgz` (or the text files inside it, including the `.urdf` if found)
 - the photos: pendant screens, gripper label, the `/joint_states` rate, and the 5 tf2_echo printouts
 - the staff answers to section E, and to section D if you asked
 
-Claude will then:
+Ryan will then:
 
 - write the ROS recorder script using the real topic names;
 - replace the simulator's sensor-noise placeholder with the measured value;
