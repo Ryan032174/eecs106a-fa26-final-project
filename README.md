@@ -65,7 +65,8 @@ ur7e_bench/
   controllers/limiter.py      shared speed/servo-acceleration limiter (MPC's constraint box) for VelPID+FF and PID+g
   controllers/model_ff.py     PID + model-based feedforward (delay preview, servo-lag inversion) on the velocity interface (Mihir)
   controllers/torque_mpc.py   torque-interface MPC and task-space NMPC (inverse-dynamics MPC, OSQP)
-  controllers/learned.py      wraps a trained policy as a controller
+  controllers/learned.py      wraps a trained policy (plain or residual) as a controller
+  controllers/numpy_policy.py runs an exported policy with NumPy only
   controllers/factory.py      builds controllers from tuned parameters; feasible-reference variants
   hardware.py                 ROS-free logic for the lab arm: joint reordering, step-test safety
 scripts/
@@ -77,13 +78,18 @@ scripts/
   hw_record.py                record /joint_states to CSV on the lab PC (read-only)
   hw_step_test.py             play a step plan on the lab arm (staff approval only) and log it
   view.py                     replay a controller run in the MuJoCo 3D viewer
+  record.py                   render controller runs side by side to GIF/MP4 for slides
+  make_figures.py             presentation figures + summary tables from results/
+  export_policy.py            trained PPO policy -> NumPy .npz for the lab PC (no PyTorch there)
+  hw_rehearse.py              the hardware node's code path against the simulator (predictions, no-motion check)
   view_rollout.py             live MuJoCo viewer of one run: push the arm (Ctrl + right-drag) while it tracks
   reproduce.py                regenerate all of results/ with one command
   plot_convergence.py         tuning curves (best cost vs trial) for every controller and seed
   kinematics_check.py         compare the model's kinematics with tf2_echo poses from the real arm
   check_commit.py             commit check (big files, forbidden types, secrets); run by the hook
 docs/                         lab-session checklists; PID_GRAVITY.md (PID+g equations)
-ros2/pid_gravity_control/     ROS 2 node: runs any ur7e_bench velocity controller on the lab UR7e
+ros2/pid_gravity_control/     ROS 2 node: runs any ur7e_bench velocity controller (and exported PPO policies) on the lab UR7e;
+                              ROS-free parts in pid_gravity_control/build.py
 tests/                        test_core.py (behaviour), test_files.py (every file is the right file)
 ```
 
@@ -130,8 +136,9 @@ error, which is millimetres). The metrics print in the terminal.
 
 ## On the lab robot (lab PC, inside the ros2 container)
 
-Only `ur7e_bench/hardware.py` and the `hw_*.py` scripts run there; they need NumPy
-and ROS 2, not MuJoCo. Always with a partner, hand on the E-stop, and step tests
+The `hw_*.py` step-test and recording scripts need only NumPy and ROS 2. Running the
+benchmark controllers on the arm (the `pid_gravity_control` node and `hw_rehearse.py`) also
+needs MuJoCo, SciPy and OSQP in the container: see `docs/HARDWARE_KIT.md`. Always with a partner, hand on the E-stop, and step tests
 only with staff approval (see `docs/`).
 
 ```bash
@@ -173,8 +180,7 @@ Matched baseline tuning uses `tune.py --mode velocity --task circle --dr 6
 --rate-hz 50 --constraint-penalty 1000`; evaluation uses the same task/rate/penalty
 and `--ppo-dir` pointing to the circle checkpoints.
 The classical action range is broader than PPO's +/-0.5 rad/s residual range;
-equal scoring and rate do not fully equalize this comparison. Historical gains
-must be retuned under the current shared failure protocol before adding PPO.
+equal scoring and rate do not fully equalize this comparison.
 
 ## Tasks
 
@@ -294,10 +300,10 @@ PolyScope 5.23+ (version on the pendant still to be checked).
 | # | Question | Why it matters | Status |
 |---|---|---|---|
 | 1 | Which PolyScope version runs on the arm? | Torque control on hardware needs 5.23+ | assumed 5.22 (staff, Nov 19); `/dashboard_client/get_polyscope_version` would confirm |
-| 2 | The speed slider reads 20%. Can it be 100% for supervised runs, and does it scale `forward_velocity_controller` commands? | At 20% the servo identification and all hardware tracking would be off | open |
-| 3 | May we book a supervised slot for velocity step tests (one joint, up to 0.4 rad/s; later about 1.2 rad/s to identify the acceleration limit)? | Replaces the placeholder servo model | open |
+| 2 | The speed slider reads 20%. Can it be 100% for supervised runs, and does it scale `forward_velocity_controller` commands? | At 20% the servo identification and all hardware tracking would be off | partly answered: up to 60-70 %, raised in small steps; whether it scales velocity commands is to be measured (step tests at two slider settings) |
+| 3 | May we book a supervised slot for velocity step tests (one joint, up to 0.4 rad/s; later about 1.2 rad/s to identify the acceleration limit)? | Replaces the placeholder servo model | answered: no booking, go during a TA's office hours |
 | 4 | May every hardware controller use `forward_velocity_controller` (as in Lab 7)? | Our whole hardware path assumes it | likely yes (Lab 7 uses it); confirm |
-| 5 | Is 1 rad/s a class rule or only Lab 7's choice? | Our tasks need up to 2 rad/s at full speed | open |
+| 5 | Is 1 rad/s a class rule or only Lab 7's choice? | Our tasks need up to 2 rad/s at full speed | answered: Lab 7's own choice (`max_speed = 1`), not a robot limit; we keep 1 rad/s until staff confirm otherwise |
 | 6 | What does the wrist-camera mount weigh? | Missing tool mass in the model | open |
 | 7 | Is a torque-mode comparison in simulation only enough, with velocity mode on hardware? | Scope | TA asked for torque in sim; assumed yes |
 | 8 | On the wrist task, is a feasible re-planned joint reference the right "properly applied" baseline for joint-space controllers? | Fairness of the headline NMPC result | implemented as extra controllers; confirm with TA |
@@ -358,7 +364,7 @@ against the source itself; venues are given only where the source states them. O
 - Kunapuli, Welde, Jayaraman, Kumar, [Leveling the Playing Field: Carefully Comparing Classical and Learned Controllers for Quadrotor Trajectory Tracking](https://arxiv.org/abs/2506.17832) (RSS 2025; [project page](https://pratikkunapuli.github.io/rl-vs-gc)). Source of the fairness rules: same objective, same tuning data, same feedforward/preview. Geometric-controller gains tuned with Optuna on the RL reward; 10-waypoint preview for both controllers.
 - Song et al., [Reaching the Limit in Autonomous Racing: Optimal Control versus Reinforcement Learning](https://arxiv.org/pdf/2310.10943) (Science Robotics, DOI 10.1126/scirobotics.adg1462). With the objective equalized on the nominal model, MPC and RL tied on lap time.
 - Mahmood et al., [Benchmarking Reinforcement Learning Algorithms on Real-World Robots](https://ar5iv.labs.arxiv.org/html/1809.07731). On UR5, Dynamixel and Create 2 tasks, scripted controllers beat RL where a good script was easy to write.
-- Henderson et al., [Deep Reinforcement Learning that Matters](https://ar5iv.labs.arxiv.org/html/1709.06560). Two groups of 5 identically configured TRPO runs differed significantly; motivates our >= 10 seeds.
+- Henderson et al., [Deep Reinforcement Learning that Matters](https://ar5iv.labs.arxiv.org/html/1709.06560). Two groups of 5 identically configured TRPO runs differed significantly; motivates reporting several seeds (we use 3; more is future work).
 - Agarwal et al., [Deep Reinforcement Learning at the Edge of the Statistical Precipice](https://proceedings.neurips.cc/paper_files/paper/2021/file/f514cec81cb148559cf475e7426eed5e-Paper.pdf) (NeurIPS 2021 proceedings). Interquartile mean, stratified bootstrap CIs, probability of improvement (rliable).
 
 **UR5e / UR7e robot**
