@@ -32,3 +32,28 @@ their original paths as experiment provenance; new runs record current paths.
 
 The frozen protocol is in [PPO benchmark protocol](../docs/PPO_BENCHMARK.md).
 The earlier experiment is in [the historical reward report](../docs/CURRENT_PPO_REWARDS.md).
+
+## PPO benchmark queue
+
+`benchmark.py` runs figure-eight/position and wrist/pose for seeds 0/1/2,
+3000000 transitions each: six sequential PPO runs and 18000000 transitions total.
+Four workers with 1000 rollout steps and minibatches of 1000 make the requested
+budget exact. Training otherwise uses the frozen PPO v1/shaped configuration,
+without a residual base controller or an early-stopping rule.
+
+```powershell
+.venv/Scripts/python.exe -B ppo/benchmark.py plan
+& ./ppo/schedule_benchmark.ps1
+.venv/Scripts/python.exe -B ppo/benchmark.py status
+```
+
+Models are saved under `ppo/models/frozen/<task>_<cost>/`, with one checkpoint
+and normalization pair per seed. Logs, TensorBoard events, and queue status are
+under `ppo/logs/frozen_benchmark/`. The task is `EECS106A-PPO-Frozen-Benchmark`.
+It uses the existing AC-power condition and can be controlled in Windows Task
+Scheduler. The SAC task is separate and must stay disabled when only PPO is wanted.
+
+After training, all three seeds are scored with `scripts/evaluate_velocity.py --ppo`.
+New results and a comparison table go to `ppo/reports/frozen/`. Existing frozen
+baseline files are preserved. Source/gains checksums prevent silent protocol
+changes; incomplete runs are protected from overwrite and require review.
