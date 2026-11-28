@@ -1,0 +1,3 @@
+scenario,episodes,failures,mean_ee_rmse_mm,worst_ee_peak_mm,speed_constraint_count,acceleration_constraint_count,mean_ppo_episode_cost
+held-out randomized plants,16,0,3.455022811031555,12.290422768785737,0,46,2875.3498989191703
+unmodeled +2 kg payload (out of distribution),4,0,3.68460215376476,13.245457119560827,0,15,3750.3516009867963

@@ -28,6 +28,7 @@ FILES = {
     "ur7e_bench/randomization.py": ("Single source of truth for domain randomization", ["sample_plant"]),
     "ur7e_bench/rl_env.py": ("Gymnasium wrapper around the shared UREnv", ["URTrackingEnv", "build_obs"]),
     "ur7e_bench/policy_interface.py": ("Original policy observations", ["build_obs", "velocity_command"]),
+    "ur7e_bench/tracking_reward.py": ("Dense millimetre tracking rewards", ["tracking_reward", "pure_tracking_reward"]),
     "ur7e_bench/controllers/base.py": ("Common controller interface", ["Controller", "NominalDynamics"]),
     "ur7e_bench/controllers/classical.py": ("Classical baselines", ["ComputedTorque", "VelocityPIDFeedforward"]),
     "ur7e_bench/controllers/mpc.py": ("Model predictive control on the velocity interface", ["VelocityMPC"]),

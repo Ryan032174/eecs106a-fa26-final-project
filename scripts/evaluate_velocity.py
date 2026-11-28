@@ -52,7 +52,7 @@ SENSOR_NOISE = MEASURED_JOINT_NOISE_STD   # measured on the lab arm (env.py)
 
 BASE_COLORS = {"MPC": "#2a78d6", "VelPID+FF": "#eb6834", "PID+FF": "#eb6834", "NMPC": "#1baf7a",
                "CTC": "#eda100", "PPO": "#8a4fd6", "PID+g": "#c2338a", "PID+ModelFF": "#0f9fb0",
-               "PPO residual": "#e87ba4"}
+               "PPO residual": "#e87ba4", "SAC": "#a35c27", "SAC experimental": "#a35c27"}
 
 
 def color(name):
@@ -80,9 +80,20 @@ def main():
     ap.add_argument("--residual-dir", type=pathlib.Path, help="folder with the residual policies' ppo_seed<N>.zip")
     ap.add_argument("--ppo-dir", type=pathlib.Path, default=ROOT / "results",
                     help="folder holding ppo_seed{SEED}.zip, _vecnorm.pkl and _checkpoint.json")
+    ap.add_argument("--sac", type=int, nargs="+", default=[], metavar="SEED",
+                    help="also score SAC checkpoints on the same plants and objective")
+    ap.add_argument("--sac-dir", type=pathlib.Path, default=ROOT / "sac/models/frozen")
+    ap.add_argument("--sac-experimental", action="store_true",
+                    help="diagnostic scoring only: allow pre-integration tracking-v3 checkpoints")
+    ap.add_argument("--out-dir", type=pathlib.Path, default=ROOT / "results",
+                    help="output folder; default preserves the frozen benchmark filenames")
     args = ap.parse_args()
     if args.ppo and args.mode != "velocity":
         raise SystemExit("--ppo: PPO acts on the velocity interface")
+    if args.sac and args.mode != "velocity":
+        raise SystemExit("--sac: SAC acts on the velocity interface")
+    if args.sac_experimental and not args.sac:
+        raise SystemExit("--sac-experimental requires --sac")
     sfx = ("" if args.task == "figure8" else "_" + args.task) + ("" if args.cost == "position" else "_" + args.cost)
     gains_path = ROOT / "results" / f"tuned_gains_{args.mode}_dr{sfx}.json"
     if args.gains:
@@ -120,11 +131,24 @@ def main():
                 raise SystemExit(f"residual seed {sd} was trained with a different constraint penalty")
         tuned["controllers"]["PPO residual"] = [{"seed": sd, "best_params": {}} for sd in args.residual]
 
+    sacs = {}
+    sac_name = "SAC experimental" if args.sac_experimental else "SAC"
+    if args.sac:
+        from sac.controller import load_sac
+        sacs = {sd: load_sac(args.sac_dir, sd, task=args.task, cost=args.cost,
+                              allow_experimental=args.sac_experimental) for sd in args.sac}
+        for sd, policy in sacs.items():
+            if policy.benchmark_config.get("constraint_penalty_weight") != weight:
+                raise SystemExit(f"SAC seed {sd} was trained with a different constraint penalty")
+        tuned["controllers"][sac_name] = [{"seed": sd, "best_params": {}} for sd in args.sac]
+
     def make(name, run):
         if name == "PPO":
             return policies[run["seed"]]
         if name == "PPO residual":
             return residuals[run["seed"]]
+        if name == sac_name and args.sac:
+            return sacs[run["seed"]]
         return make_controller(name, run["best_params"], mode=args.mode)
 
     rng = np.random.default_rng(HELDOUT_SEED)
@@ -157,7 +181,8 @@ def main():
             print(scen, name, "pos mm", [fmt(series[(scen, name, s)][:, 0]) for s in SPEEDS],
                   "ori deg", [fmt(series[(scen, name, s)][:, 1]) for s in SPEEDS], flush=True)
 
-    out = ROOT / "results"
+    out = args.out_dir
+    out.mkdir(parents=True, exist_ok=True)
     with open(out / f"metrics_{args.mode}{sfx}.csv", "w", newline="") as f:
         w = csv.DictWriter(f, fieldnames=list(rows[0].keys()))
         w.writeheader()
@@ -171,6 +196,13 @@ def main():
     meta = dict(mode=args.mode, task=args.task, cost=args.cost, cost_protocol=COST_PROTOCOL,
                 constraint_penalty_weight=weight, gains_file=gains_path.name,
                 gains_sha256=hashlib.sha256(gains_path.read_bytes()).hexdigest(), ppo_seeds=args.ppo, residual_seeds=args.residual,
+                sac_seeds=args.sac, sac_dir=str(args.sac_dir), sac_experimental=args.sac_experimental,
+                sac_checkpoints={str(sd): dict(timesteps=pol.checkpoint_info["timesteps"],
+                                               policy_sha256=pol.checkpoint_info["policy_sha256"],
+                                               training_git_commit=pol.benchmark_config.get("git_commit"),
+                                               benchmark_profile=pol.benchmark_config.get("benchmark_profile"),
+                                               experimental_reward=pol.benchmark_config.get("reward_profile"))
+                                 for sd, pol in sacs.items()},
                 heldout_seed=HELDOUT_SEED, heldout_plants=HELDOUT_PLANTS, speeds=SPEEDS,
                 sensor_noise_std=SENSOR_NOISE, ood_payload_kg=OOD_PAYLOAD_KG, episodes=len(rows),
                 failed_episodes=sum(r["failed"] for r in rows))
@@ -220,8 +252,10 @@ def main():
     note = "; shaded = joint reference exceeds the joint speed limit" if over else ""
     if any(r["failed"] for r in rows):
         note += "; x at top = an episode failed (protective stop or shared failure guard)"
-    fig.suptitle(f"Task {args.task}, {args.cost} cost, {INTERFACE[args.mode]}, all tuned on the same "
-                 f"randomized plants\nmarkers = median of {max(len(r) for r in tuned['controllers'].values())} tuning seeds, bars = min-max{note}", fontsize=9,
+    training_label = ("experimental SAC transfer; different training protocol" if args.sac_experimental else
+                      "all tuned on the same randomized plants")
+    fig.suptitle(f"Task {args.task}, {args.cost} cost, {INTERFACE[args.mode]}, {training_label}"
+                 f"\nmarkers = median of {max(len(r) for r in tuned['controllers'].values())} seeds, bars = min-max{note}", fontsize=9,
                  color=INK2, x=0.01, ha="left")
     fig.tight_layout()
     fig.savefig(out / f"rmse_vs_speed_{args.mode}{sfx}.png", dpi=150, facecolor=SURFACE)

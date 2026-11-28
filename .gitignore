@@ -34,3 +34,10 @@ team.bundle
 results/tensorboard/
 results/videos/
 hardware/
+
+# Local RL artifacts; sources and model placeholders stay versioned.
+ppo/models/**
+!ppo/models/.gitkeep
+sac/logs/
+sac/models/**
+!sac/models/.gitkeep

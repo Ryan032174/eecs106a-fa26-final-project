@@ -21,6 +21,10 @@ pytest -q                            # about 3-4 min
 ```
 
 PPO training also needs `pip install -r requirements-ppo.txt` (pulls in PyTorch, CPU is fine).
+SAC uses that same runtime and the unchanged benchmark environment; see
+[SAC training and evaluation](sac/README.md). The earlier `tracking-v3` SAC run is
+experimental and excluded from the frozen tables; its provenance and diagnostic
+scores are in the [integration audit](sac/reports/INTEGRATION_AUDIT.md).
 Training writes live TensorBoard events to `out-dir/tensorboard`; see the
 [PPO protocol](docs/PPO_BENCHMARK.md#live-tensorboard-and-the-wsl-runtime) for the
 dashboard command and the WSL runner for hosts that block native Windows DLLs.
