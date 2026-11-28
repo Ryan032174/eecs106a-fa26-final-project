@@ -58,7 +58,7 @@ def load_ppo(seed: int = 0, results_dir=None, name: str = "PPO", *,
     from stable_baselines3 import PPO
     from ..metrics import COST_PROTOCOL
 
-    d = pathlib.Path(results_dir) if results_dir else pathlib.Path(__file__).resolve().parents[2] / "results"
+    d = pathlib.Path(results_dir) if results_dir else pathlib.Path(__file__).resolve().parents[2] / "ppo" / "models" / "ppo_pure_circle_1p5m_seed0"
     prefix = d / f"ppo_seed{seed}"
     config = {}
     pair_path = prefix.with_name(prefix.name + "_checkpoint.json")

@@ -23,7 +23,7 @@ def test_sac_learns_and_roundtrips_through_shared_simulator(tmp_path):
     import mujoco
     import torch
     from stable_baselines3.common.vec_env import DummyVecEnv, VecMonitor, VecNormalize
-    from scripts.train_ppo import configure_training_logger, make_callback
+    from ppo.train import configure_training_logger, make_callback
     from ur7e_bench.env import UREnv
     from ur7e_bench.model import HOME_Q, NOMINAL, build_model
     from ur7e_bench.references import Reference

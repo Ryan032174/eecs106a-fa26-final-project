@@ -1,7 +1,7 @@
 # Current PPO rewards and training results
 
 This report describes the completed circle tracking experiment in
-`results/ppo_pure_circle_1p5m_seed0`, using the `pure_ppo` command interface and
+`ppo/models/ppo_pure_circle_1p5m_seed0`, using the `pure_ppo` command interface and
 `tracking-v3` reward. Training completed exactly 1,500,000 transitions. The policy
 selected by validation achieved 0.521 mm mean TCP RMSE across 16 held-out episodes.
 These results describe one training seed in simulation.
@@ -243,9 +243,9 @@ their failure count must be considered alongside those errors.
 
 Reward implementation: [tracking_reward.py](../ur7e_bench/tracking_reward.py).
 Environment integration: [rl_env.py](../ur7e_bench/rl_env.py).
-Training and selection: [train_ppo.py](../scripts/train_ppo.py).
+Training and selection: [train_ppo.py](../ppo/train.py).
 
-Run artifacts are in `results/ppo_pure_circle_1p5m_seed0/`:
+Run artifacts are in `ppo/models/ppo_pure_circle_1p5m_seed0/`:
 
 - `ppo_seed0.zip`: selected policy; load with its checkpoint JSON and VecNormalize file.
 - `ppo_seed0_final.zip`: final-update policy, with its own matching companion files.

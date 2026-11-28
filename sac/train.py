@@ -11,7 +11,7 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from scripts import train_ppo as shared
+from ppo import train as shared
 
 
 def parse_args(argv=None):
