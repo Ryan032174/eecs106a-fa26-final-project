@@ -75,6 +75,33 @@ no retuning is needed to add SAC evaluation. `--ppo` and `--residual` remain
 available. Deterministic SAC policies are scored on the same held-out plants,
 noise streams, references, failure guards and metric functions.
 
+## Scheduled benchmark queue
+
+`benchmark.py` plans six runs: figure-eight/position and wrist/pose, seeds 0/1/2,
+3000000 transitions per seed (the budget in `scripts/reproduce.py`). Total:
+18000000 transitions. The queue is sequential, waits for the existing circle
+experiment to finish, and requires at least 4 GiB available WSL memory before
+starting a training process.
+
+```powershell
+.venv/Scripts/python.exe -B sac/benchmark.py plan
+& ./sac/schedule_benchmark.ps1
+.venv/Scripts/python.exe -B sac/benchmark.py status
+```
+
+Windows Task Scheduler runs the hidden WSL queue and starts it again at logon.
+`plan.json` and `status.json` are in `sac/logs/frozen_benchmark/`, with one log per
+training run. Completed runs are reused only if their budget, task, seed, and
+source hashes match the plan. An interrupted individual run is protected from
+overwrite and marked `needs_attention`; replay-buffer resume is not supported.
+
+After all six runs complete, the queue scores all seeds through the shared
+evaluator and writes raw CSVs, plots, and `COMPARISON.md` under
+`sac/reports/frozen/`. The comparison preserves the existing README headline
+values and adds SAC with the same mean-over-plants, median-over-seeds aggregation
+and failure rule. Source and gains hashes are checked before each run and before
+scoring. The original frozen result files are not overwritten.
+
 ## Earlier experimental models
 
 `sac/models/circle_seed0` contains the earlier `tracking-v3` experiment. It used
