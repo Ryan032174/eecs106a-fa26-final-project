@@ -1,0 +1,16 @@
+joint_trajectory_controller        joint_trajectory_controller/JointTrajectoryController         inactive
+joint_state_broadcaster            joint_state_broadcaster/JointStateBroadcaster                 active  
+forward_velocity_controller        velocity_controllers/JointGroupVelocityController             inactive
+forward_position_controller        position_controllers/JointGroupPositionController             inactive
+io_and_status_controller           ur_controllers/GPIOController                                 active  
+forward_effort_controller          effort_controllers/JointGroupEffortController                 inactive
+speed_scaling_state_broadcaster    ur_controllers/SpeedScalingStateBroadcaster                   active  
+force_mode_controller              ur_controllers/ForceModeController                            inactive
+force_torque_sensor_broadcaster    force_torque_sensor_broadcaster/ForceTorqueSensorBroadcaster  active  
+passthrough_trajectory_controller  ur_controllers/PassthroughTrajectoryController                inactive
+freedrive_mode_controller          ur_controllers/FreedriveModeController                        inactive
+tcp_pose_broadcaster               pose_broadcaster/PoseBroadcaster                              active  
+tool_contact_controller            ur_controllers/ToolContactController                          inactive
+ur_configuration_controller        ur_controllers/URConfigurationController                      active  
+friction_model_controller          ur_controllers/FrictionModelController                        active  
+scaled_joint_trajectory_controller ur_controllers/ScaledJointTrajectoryController                active

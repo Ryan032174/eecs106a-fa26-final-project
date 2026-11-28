@@ -4,8 +4,8 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from ur7e_bench.controllers.learned import PolicyController
-from ur7e_bench.policy_interface import CONTROL_HZ, TrackingCommand, velocity_command
+from ppo.experimental_controller import PolicyController
+from ppo.experimental_interface import CONTROL_HZ, TrackingCommand, velocity_command
 
 
 class Reference:

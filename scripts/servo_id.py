@@ -15,12 +15,12 @@ Two subcommands:
   python scripts/servo_id.py plan --joint 0 --out results/servo_plan_j0.csv
       Writes a safe step-command timeline (columns t, cmd1..cmd6) for one joint:
       small velocity steps up and back down, so the net displacement is zero
-      (net angle printed). The recorder that plays it on the robot is written
-      once the lab's ROS topic names are known.
+      (net angle printed). scripts/hw_step_test.py plays it on the robot and
+      writes the log that `fit` reads.
 
   python scripts/servo_id.py fit results/servo_log.csv [--out results/servo_params.json]
-      Fits each joint that was excited. Log format (500 Hz rows):
-      t, cmd1..cmd6, qd1..qd6   (rad/s; qd = measured joint velocity)
+      Fits each joint that was excited. Log columns are read by name (500 Hz rows):
+      t, cmd1..cmd6, qd1..qd6 [, q1..q6]   (rad/s; qd = measured joint velocity)
       Prints the parameters and the fit quality per joint, writes JSON.
 
 Fit quality: NRMSE = ||v_model - v_meas||_2 / ||v_meas||_2 over the excited
@@ -35,7 +35,6 @@ import pathlib
 import sys
 
 import numpy as np
-from scipy.optimize import least_squares
 
 DT = 0.002          # 500 Hz stream period
 MAX_DELAY_STEPS = 15
@@ -53,6 +52,7 @@ def simulate(u: np.ndarray, v0: float, wv: float, delay_steps: int, a_max: float
 
 
 def fit_joint(u: np.ndarray, v: np.ndarray) -> dict:
+    from scipy.optimize import least_squares   # imported here so `plan` runs without SciPy (lab PC)
     best = None
     for d in range(MAX_DELAY_STEPS + 1):
         def res(p):
@@ -124,11 +124,14 @@ def main():
               f"peak speed {np.abs(cmd).max():.2f} rad/s, net displacement {net:.4f} rad")
         return 0
 
-    data = np.loadtxt(args.log, delimiter=",", skiprows=1, ndmin=2)
-    if data.shape[1] != 13:
-        print("expected 13 columns: t, cmd1..cmd6, qd1..qd6")
+    header = pathlib.Path(args.log).read_text().splitlines()[0].strip().split(",")
+    need = [f"cmd{i + 1}" for i in range(6)] + [f"qd{i + 1}" for i in range(6)]
+    if not all(c in header for c in need):
+        print("log needs columns cmd1..cmd6 and qd1..qd6 (extra columns, e.g. q1..q6, are fine)")
         return 2
-    cmd, qd = data[:, 1:7], data[:, 7:13]
+    data = np.loadtxt(args.log, delimiter=",", skiprows=1, ndmin=2)
+    cmd = data[:, [header.index(f"cmd{i + 1}") for i in range(6)]]
+    qd = data[:, [header.index(f"qd{i + 1}") for i in range(6)]]
     out = {}
     for j in range(6):
         if np.abs(cmd[:, j]).max() < 1e-6:

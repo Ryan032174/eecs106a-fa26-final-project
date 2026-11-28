@@ -1,33 +1,34 @@
-"""Evaluate velocity-interface controllers tuned on randomized plants.
+"""Evaluate controllers tuned on randomized plants (velocity interface, or torque with --mode torque).
 
-Reads results/tuned_gains_velocity_dr[_<task>].json (from
-`python scripts/tune.py --mode velocity --dr 6 [--task wrist]`) and evaluates every tuning seed:
+Reads results/tuned_gains_<mode>_dr[_<task>][_pose].json (from
+`python scripts/tune.py --mode <mode> --dr 6 [--task wrist] [--cost pose]`) and evaluates every tuning seed:
 
 * held-out randomized plants: HELDOUT_PLANTS plants drawn from the training
   distribution with a seed never used for tuning, at every sweep speed;
 * out-of-distribution: unmodeled +2 kg payload (outside the training range).
 
-Rows include the exact episode cost, failure reason, completion and compute time.
-Use --rate-hz 50 with gains retuned at 50 Hz for the matched-rate comparison.
+Rows are labelled with interface and decision rate. A trained RL policy can be
+added later through controllers.learned.PolicyController.
 
-Usage:   python scripts/evaluate_velocity.py [--task circle|figure8|wrist] [--cost position|pose] [--ppo SEED ...]
+Usage:   python scripts/evaluate_velocity.py [--mode velocity|torque] [--task figure8|wrist]
+                                             [--cost position|pose] [--ppo SEED ...]
          --ppo adds trained PPO policies (results/ppo_seed{SEED}.zip + _vecnorm.pkl), one per
-         training seed. Its paired manifest must match the task/cost and cost protocol.
-         Use --ppo-dir for checkpoints stored outside results/.
-Outputs: results/metrics_velocity[_<task>][_pose].csv, results/rmse_vs_speed_velocity[_<task>][_pose].png
-         (no task suffix for figure8). Top row: position L2 RMSE; bottom row: orientation
+         training seed, evaluated exactly like the tuned controllers. The RL env currently
+         trains on figure8 with the position cost only, so --ppo is limited to that pair.
+Outputs: results/metrics_<mode>[_<task>][_pose].csv, results/rmse_vs_speed_<mode>[_<task>][_pose].png
+         (no task suffix for figure8). Torque mode: an episode the robot would protective-stop
+         (joint over its speed limit) is not given an RMSE; the plot marks it with an x at the
+         top of the axis and the CSV records failure_reason. Top row: position L2 RMSE; bottom row: orientation
          RMS angle error. Shaded speeds: the joint reference exceeds the speed limit.
 """
 from __future__ import annotations
 
 import argparse
 import csv
-import json
 import hashlib
-import importlib.metadata
+import json
 import pathlib
 import sys
-import time
 
 import matplotlib
 
@@ -37,13 +38,9 @@ import numpy as np  # noqa: E402
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
-from ur7e_bench.controllers.classical import VelocityPIDFeedforward  # noqa: E402
-from ur7e_bench.controllers.mpc import VelocityMPC  # noqa: E402
-from ur7e_bench.controllers.nmpc import TaskSpaceNMPC  # noqa: E402
-from ur7e_bench.env import STREAM_HZ, SUBSTEPS, UREnv  # noqa: E402
-from ur7e_bench.metrics import (COST_PROTOCOL, episode_cost, ppo_episode_cost, rollout_constraint_penalty,
-                               tracking_metrics, training_episode_cost)  # noqa: E402
-from ur7e_bench.constraints import CONSTRAINT_PROTOCOL  # noqa: E402
+from ur7e_bench.controllers.factory import make_controller  # noqa: E402
+from ur7e_bench.env import UREnv, MEASURED_JOINT_NOISE_STD  # noqa: E402
+from ur7e_bench.metrics import COST_PROTOCOL, episode_cost, ppo_episode_cost, tracking_metrics  # noqa: E402
 from ur7e_bench.model import PlantParams  # noqa: E402
 from ur7e_bench.randomization import OOD_PAYLOAD_KG, sample_plant  # noqa: E402
 from ur7e_bench.references import TASKS  # noqa: E402
@@ -51,74 +48,108 @@ from ur7e_bench.references import TASKS  # noqa: E402
 SPEEDS = (0.25, 0.5, 0.75, 1.0)
 HELDOUT_PLANTS = 4
 HELDOUT_SEED = 9999          # never used by tune.py (it uses 1000 + tuning seed)
-SENSOR_NOISE = 1e-4
-MAKERS = {"VelPID+FF": VelocityPIDFeedforward, "MPC": VelocityMPC, "NMPC": TaskSpaceNMPC}
+SENSOR_NOISE = MEASURED_JOINT_NOISE_STD   # measured on the lab arm (env.py)
 
-COLORS = {"MPC": "#2a78d6", "VelPID+FF": "#eb6834", "NMPC": "#1baf7a", "PPO": "#8a4fd6"}
+BASE_COLORS = {"MPC": "#2a78d6", "VelPID+FF": "#eb6834", "PID+FF": "#eb6834", "NMPC": "#1baf7a",
+               "CTC": "#eda100", "PPO": "#8a4fd6", "PID+g": "#c2338a", "PID+ModelFF": "#0f9fb0",
+               "PPO residual": "#e87ba4", "SAC": "#a35c27", "SAC experimental": "#a35c27"}
+
+
+def color(name):
+    return BASE_COLORS[name.replace(" (feasible ref)", "")]
+
+
+INTERFACE = {"velocity": "velocity interface (PolyScope 5.22)",
+             "torque": "torque interface (direct_torque, PolyScope >= 5.23; simulation only)"}
+# feasible-reference variants share their base controller's colour, drawn dashed with hollow markers
 INK, INK2, MUTED, GRID, AXIS, SURFACE = "#0b0b0b", "#52514e", "#898781", "#e1e0d9", "#c3c2b7", "#fcfcfb"
 
 
-def complete_stat(values, statistic):
-    values = np.asarray(values)
-    values = values[np.isfinite(values)]
-    return float(statistic(values)) if values.size else np.nan
-
-
 def main():
-    started = time.perf_counter()
     ap = argparse.ArgumentParser()
+    ap.add_argument("--mode", choices=("velocity", "torque"), default="velocity")
     ap.add_argument("--task", choices=sorted(TASKS), default="figure8")
     ap.add_argument("--cost", choices=("position", "pose"), default="position",
                     help="which tuning to evaluate (see tune.py --cost)")
+    ap.add_argument("--gains", type=pathlib.Path,
+                    help="evaluate this gains file instead of the default; outputs get its name suffix")
     ap.add_argument("--ppo", type=int, nargs="+", default=[], metavar="SEED",
                     help="also evaluate results/ppo_seed{SEED}.zip (one entry per training seed)")
-    ap.add_argument("--ppo-dir", type=pathlib.Path, default=ROOT / "results")
-    ap.add_argument("--rate-hz", type=float, help="use gains explicitly retuned at this rate")
-    ap.add_argument("--tuned", type=pathlib.Path, help="override the tuned gains file")
-    ap.add_argument("--out-dir", type=pathlib.Path, default=ROOT / "results")
-    ap.add_argument("--constraint-penalty", type=float, default=0.0,
-                    help="must match the penalty used for baseline tuning and PPO training")
+    ap.add_argument("--residual", type=int, nargs="+", metavar="SEED",
+                    help="also evaluate residual-RL policies (train_ppo --residual-base) as 'PPO residual'")
+    ap.add_argument("--residual-dir", type=pathlib.Path, help="folder with the residual policies' ppo_seed<N>.zip")
+    ap.add_argument("--ppo-dir", type=pathlib.Path, default=ROOT / "results",
+                    help="folder holding ppo_seed{SEED}.zip, _vecnorm.pkl and _checkpoint.json")
+    ap.add_argument("--sac", type=int, nargs="+", default=[], metavar="SEED",
+                    help="also score SAC checkpoints on the same plants and objective")
+    ap.add_argument("--sac-dir", type=pathlib.Path, default=ROOT / "sac/models/frozen")
+    ap.add_argument("--sac-experimental", action="store_true",
+                    help="diagnostic scoring only: allow pre-integration tracking-v3 checkpoints")
+    ap.add_argument("--out-dir", type=pathlib.Path, default=ROOT / "results",
+                    help="output folder; default preserves the frozen benchmark filenames")
     args = ap.parse_args()
-    if not np.isfinite(args.constraint_penalty) or args.constraint_penalty < 0:
-        ap.error("constraint penalty must be finite and nonnegative")
+    if args.ppo and args.mode != "velocity":
+        raise SystemExit("--ppo: PPO acts on the velocity interface")
+    if args.sac and args.mode != "velocity":
+        raise SystemExit("--sac: SAC acts on the velocity interface")
+    if args.sac_experimental and not args.sac:
+        raise SystemExit("--sac-experimental requires --sac")
     sfx = ("" if args.task == "figure8" else "_" + args.task) + ("" if args.cost == "position" else "_" + args.cost)
-    sfx += "" if args.rate_hz is None else f"_{args.rate_hz:g}hz"
-    sfx += "" if not args.constraint_penalty else f"_cp{args.constraint_penalty:g}"
-    tuned_path = args.tuned or ROOT / "results" / f"tuned_gains_velocity_dr{sfx}.json"
-    tuned = json.loads(tuned_path.read_text())
-    if tuned.get("mode") != "velocity":
-        raise SystemExit("expected velocity-interface gains")
+    gains_path = ROOT / "results" / f"tuned_gains_{args.mode}_dr{sfx}.json"
+    if args.gains:
+        gains_path = args.gains
+        sfx = gains_path.stem.replace(f"tuned_gains_{args.mode}_dr", "") or sfx
+    tuned = json.loads(gains_path.read_text())
     if (tuned.get("task", "figure8"), tuned.get("cost", "position")) != (args.task, args.cost):
         raise SystemExit(f"gains file was tuned on {tuned.get('task', 'figure8')}/{tuned.get('cost', 'position')}, "
                          f"not {args.task}/{args.cost}")
-    if args.rate_hz is not None and tuned.get("rate_hz") != args.rate_hz:
-        raise SystemExit("matched-rate evaluation requires gains RETUNED at that rate; use tune.py --rate-hz")
-    if args.ppo and tuned.get("cost_protocol") != COST_PROTOCOL:
-        raise SystemExit("retune baselines with the current shared failure/cost protocol before comparing PPO")
-    if args.ppo and args.rate_hz not in (None, 50.0):
-        raise SystemExit("the preserved PPO interface runs at 50 Hz")
-    if tuned.get("constraint_penalty_weight", 0.0) != args.constraint_penalty:
-        raise SystemExit("retune baselines with the same --constraint-penalty")
-    if args.constraint_penalty and tuned.get("constraint_protocol") != CONSTRAINT_PROTOCOL:
-        raise SystemExit("retune baselines with the current MPC constraint definitions")
+    if tuned.get("cost_protocol") != COST_PROTOCOL:
+        raise SystemExit(f"{gains_path.name} was tuned before the shared cost protocol {COST_PROTOCOL}: re-tune")
+    weight = tuned["constraint_penalty_weight"]
     lever = 0.1 if args.cost == "pose" else 0.0
     policies = {}
     if args.ppo:
         from ur7e_bench.controllers.learned import load_ppo
         policies = {sd: load_ppo(sd, args.ppo_dir, expected_task=args.task, expected_cost=args.cost)
                     for sd in args.ppo}
-        for sd, policy in policies.items():
-            if policy.benchmark_config.get("constraint_penalty_weight", 0.0) != args.constraint_penalty:
-                raise SystemExit(f"PPO seed {sd} was trained with a different constraint penalty")
-            if args.constraint_penalty and policy.benchmark_config.get("constraint_protocol") != CONSTRAINT_PROTOCOL:
-                raise SystemExit(f"PPO seed {sd} uses a different constraint protocol")
+        for sd, pol in policies.items():
+            if pol.benchmark_config.get("constraint_penalty_weight", 0.0) != weight:
+                raise SystemExit(f"PPO seed {sd} was trained with a different constraint penalty than the "
+                                 f"classical tuning ({weight})")
         tuned["controllers"]["PPO"] = [{"seed": sd, "best_params": {}} for sd in args.ppo]
+    residuals = {}
+    if args.residual:
+        if args.mode != "velocity":
+            raise SystemExit("--residual: residual RL acts on the velocity interface")
+        from ur7e_bench.controllers.learned import load_ppo
+        residuals = {sd: load_ppo(sd, args.residual_dir, name="PPO residual", expected_task=args.task,
+                                  expected_cost=args.cost) for sd in args.residual}
+        for sd, pol in residuals.items():
+            if not pol.benchmark_config.get("residual_base"):
+                raise SystemExit(f"residual seed {sd} is a plain PPO checkpoint (use --ppo)")
+            if pol.benchmark_config.get("constraint_penalty_weight", 0.0) != weight:
+                raise SystemExit(f"residual seed {sd} was trained with a different constraint penalty")
+        tuned["controllers"]["PPO residual"] = [{"seed": sd, "best_params": {}} for sd in args.residual]
+
+    sacs = {}
+    sac_name = "SAC experimental" if args.sac_experimental else "SAC"
+    if args.sac:
+        from sac.controller import load_sac
+        sacs = {sd: load_sac(args.sac_dir, sd, task=args.task, cost=args.cost,
+                              allow_experimental=args.sac_experimental) for sd in args.sac}
+        for sd, policy in sacs.items():
+            if policy.benchmark_config.get("constraint_penalty_weight") != weight:
+                raise SystemExit(f"SAC seed {sd} was trained with a different constraint penalty")
+        tuned["controllers"][sac_name] = [{"seed": sd, "best_params": {}} for sd in args.sac]
 
     def make(name, run):
         if name == "PPO":
             return policies[run["seed"]]
-        rate = {} if tuned.get("rate_hz") is None else {"rate_hz": tuned["rate_hz"]}
-        return MAKERS[name](**run["best_params"], **rate)
+        if name == "PPO residual":
+            return residuals[run["seed"]]
+        if name == sac_name and args.sac:
+            return sacs[run["seed"]]
+        return make_controller(name, run["best_params"], mode=args.mode)
 
     rng = np.random.default_rng(HELDOUT_SEED)
     scenarios = {
@@ -136,69 +167,46 @@ def main():
                 for run in runs:
                     vals = []
                     for i, plant in enumerate(plants):
-                        env = UREnv(plant=plant, mode="velocity", sensor_noise_std=SENSOR_NOISE, seed=i)
+                        env = UREnv(plant=plant, mode=args.mode, sensor_noise_std=SENSOR_NOISE, seed=i)
                         r = env.run(make(name, run), refs[s], ori_lever_m=lever)
                         m = tracking_metrics(r)
                         vals.append((np.nan, np.nan) if r.failed else (m["ee_rmse_mm"], m["ori_rms_deg"]))
                         rows.append({"scenario": scen, "controller": name, "tuning_seed": run["seed"],
-                                     "plant_index": i, "mode": r.mode, "rate_hz": r.rate_hz,
-                                     "speed": s, "task": args.task, "cost": args.cost, "cost_protocol": COST_PROTOCOL,
+                                     "plant_index": i, "mode": r.mode, "rate_hz": r.rate_hz, "speed": s,
                                      "episode_cost": episode_cost(r, ori_lever_m=lever),
-                                     "training_episode_cost": training_episode_cost(r, lever),
-                                     "ppo_episode_cost": ppo_episode_cost(r, args.constraint_penalty, ori_lever_m=lever),
-                                     "constraint_penalty": rollout_constraint_penalty(r, args.constraint_penalty),
-                                     "constraint_penalty_weight": args.constraint_penalty,
-                                     "stream_steps": len(r.t), "physics_steps": len(r.t) * SUBSTEPS,
-                                     "expected_stream_steps": r.expected_stream_steps,
-                                     "simulated_time_s": len(r.t) / STREAM_HZ, **m})
-                    # Curves only show complete seeds; failures stay visible in the CSV/summary.
-                    per_seed.append(np.mean(vals, axis=0))
+                                     "ppo_episode_cost": ppo_episode_cost(r, weight, ori_lever_m=lever), **m})
+                    per_seed.append(np.mean(vals, axis=0))   # mean over plants; NaN if any episode failed
                 series[(scen, name, s)] = np.array(per_seed)   # (seeds, 2): [mm, deg]
-            print(scen, name, "pos mm", [f"{complete_stat(series[(scen, name, s)][:, 0], np.median):.2f}" for s in SPEEDS],
-                  "ori deg", [f"{complete_stat(series[(scen, name, s)][:, 1], np.median):.2f}" for s in SPEEDS], flush=True)
+            fmt = lambda a: "FAIL" if np.isnan(a).any() else f"{np.median(a):.2f}"  # noqa: E731
+            print(scen, name, "pos mm", [fmt(series[(scen, name, s)][:, 0]) for s in SPEEDS],
+                  "ori deg", [fmt(series[(scen, name, s)][:, 1]) for s in SPEEDS], flush=True)
 
     out = args.out_dir
     out.mkdir(parents=True, exist_ok=True)
-    with open(out / f"metrics_velocity{sfx}.csv", "w", newline="") as f:
+    with open(out / f"metrics_{args.mode}{sfx}.csv", "w", newline="") as f:
         w = csv.DictWriter(f, fieldnames=list(rows[0].keys()))
         w.writeheader()
         w.writerows(rows)
-
-    summary = []
-    for scen in scenarios:
-        for name in tuned["controllers"]:
-            for speed in SPEEDS:
-                group = [r for r in rows if r["scenario"] == scen and r["controller"] == name and r["speed"] == speed]
-                complete = [r for r in group if not r["failed"]]
-                item = dict(scenario=scen, controller=name, speed=speed, episodes=len(group),
-                            failure_rate=sum(r["failed"] for r in group) / len(group),
-                            episode_cost=float(np.mean([r["episode_cost"] for r in group])))
-                item["ppo_episode_cost"] = float(np.mean([r["ppo_episode_cost"] for r in group]))
-                item["speed_constraint_count"] = sum(r["speed_constraint_count"] for r in group)
-                item["acceleration_constraint_count"] = sum(r["acceleration_constraint_count"] for r in group)
-                for key in ("ee_rmse_mm", "ee_peak_mm", "ori_rms_deg", "ori_peak_deg", "effort_rms_nm",
-                            "smooth_rms_nm", "saturation_frac", "compute_ms_median", "compute_ms_p99"):
-                    item[key + "_completed_mean"] = float(np.mean([r[key] for r in complete])) if complete else np.nan
-                summary.append(item)
-    with (out / f"summary_velocity{sfx}.csv").open("w", newline="") as f:
-        w = csv.DictWriter(f, fieldnames=list(summary[0]))
-        w.writeheader()
-        w.writerows(summary)
-    print("failures:", {name: sum(r["failed"] for r in rows if r["controller"] == name)
-                        for name in tuned["controllers"]}, flush=True)
-    metadata = dict(task=args.task, cost=args.cost, cost_protocol=COST_PROTOCOL,
-                    constraint_protocol=CONSTRAINT_PROTOCOL, constraint_penalty_weight=args.constraint_penalty,
-                    gains_file=str(tuned_path), gains_sha256=hashlib.sha256(tuned_path.read_bytes()).hexdigest(),
-                    matched_rate_hz=args.rate_hz, ppo_seeds=args.ppo, ppo_dir=str(args.ppo_dir),
-                    heldout_seed=HELDOUT_SEED, heldout_plants=HELDOUT_PLANTS, speeds=SPEEDS,
-                    sensor_noise_std=SENSOR_NOISE, ood_payload_kg=OOD_PAYLOAD_KG,
-                    episodes=len(rows), failures=sum(r["failed"] for r in rows),
-                    stream_steps=sum(r["stream_steps"] for r in rows),
-                    physics_steps=sum(r["physics_steps"] for r in rows),
-                    simulated_time_s=sum(r["simulated_time_s"] for r in rows),
-                    wall_s=time.perf_counter() - started, python=sys.version,
-                    packages={d.metadata["Name"]: d.version for d in importlib.metadata.distributions()})
-    (out / f"evaluation_velocity{sfx}.json").write_text(json.dumps(metadata, indent=2), encoding="utf-8")
+    failures = {}
+    for row in rows:
+        if row["failed"]:
+            key = (row["controller"], row["failure_reason"])
+            failures[key] = failures.get(key, 0) + 1
+    print("failed episodes (controller, reason): count =", failures or "none", flush=True)
+    meta = dict(mode=args.mode, task=args.task, cost=args.cost, cost_protocol=COST_PROTOCOL,
+                constraint_penalty_weight=weight, gains_file=gains_path.name,
+                gains_sha256=hashlib.sha256(gains_path.read_bytes()).hexdigest(), ppo_seeds=args.ppo, residual_seeds=args.residual,
+                sac_seeds=args.sac, sac_dir=str(args.sac_dir), sac_experimental=args.sac_experimental,
+                sac_checkpoints={str(sd): dict(timesteps=pol.checkpoint_info["timesteps"],
+                                               policy_sha256=pol.checkpoint_info["policy_sha256"],
+                                               training_git_commit=pol.benchmark_config.get("git_commit"),
+                                               benchmark_profile=pol.benchmark_config.get("benchmark_profile"),
+                                               experimental_reward=pol.benchmark_config.get("reward_profile"))
+                                 for sd, pol in sacs.items()},
+                heldout_seed=HELDOUT_SEED, heldout_plants=HELDOUT_PLANTS, speeds=SPEEDS,
+                sensor_noise_std=SENSOR_NOISE, ood_payload_kg=OOD_PAYLOAD_KG, episodes=len(rows),
+                failed_episodes=sum(r["failed"] for r in rows))
+    (out / f"evaluation_{args.mode}{sfx}.json").write_text(json.dumps(meta, indent=2))
 
     plt.rcParams.update({"font.size": 10, "axes.edgecolor": AXIS, "axes.labelcolor": INK2,
                          "xtick.color": MUTED, "ytick.color": MUTED, "text.color": INK})
@@ -214,11 +222,18 @@ def main():
                 ax.axvspan((lo + max(below)) / 2 if below else 0.15, 1.1, color=GRID, alpha=0.5, lw=0)
             for name in tuned["controllers"]:
                 v = np.array([series[(scen, name, s)][:, row] for s in SPEEDS])
-                med = np.array([complete_stat(x, np.median) for x in v])
-                ax.plot(SPEEDS, med, "-o", color=COLORS[name], lw=2, ms=8,
-                        markeredgecolor=SURFACE, markeredgewidth=2, label=name)
-                ax.vlines(SPEEDS, [complete_stat(x, np.min) for x in v],
-                          [complete_stat(x, np.max) for x in v], color=COLORS[name], lw=2)
+                stop = np.isnan(v).any(axis=1)             # a seed/plant was protective-stopped
+                med = np.where(stop, np.nan, np.median(v, axis=1))
+                c = color(name)
+                feas = name.endswith("(feasible ref)")
+                ax.plot(SPEEDS, med, "--o" if feas else "-o", color=c, lw=2, ms=8,
+                        markerfacecolor=SURFACE if feas else c,
+                        markeredgecolor=c if feas else SURFACE, markeredgewidth=2, label=name)
+                ok = ~stop
+                ax.vlines(np.array(SPEEDS)[ok], v[ok].min(axis=1), v[ok].max(axis=1), color=c, lw=2)
+                if stop.any():
+                    ax.plot(np.array(SPEEDS)[stop], np.full(stop.sum(), 0.97), "x", color=c, ms=9, mew=2,
+                            transform=ax.get_xaxis_transform(), clip_on=False)
             if row == 0:
                 ax.set_title(scen, color=INK, fontsize=10.5, loc="left")
             else:
@@ -233,14 +248,18 @@ def main():
             ax.grid(axis="y", color=GRID, lw=0.8)
             for sp in ("top", "right"):
                 ax.spines[sp].set_visible(False)
-    axes[0, 0].legend(frameon=False, loc="upper left", fontsize=9)
+    axes[0, 0].legend(frameon=False, loc="upper left", fontsize=9, handlelength=3.5)
     note = "; shaded = joint reference exceeds the joint speed limit" if over else ""
-    fig.suptitle(f"Task {args.task}, {args.cost} cost, velocity interface; rates and failure rates in CSV\n"
-                 f"markers = median over seeds, bars = min-max; complete runs only{note}", fontsize=9,
+    if any(r["failed"] for r in rows):
+        note += "; x at top = an episode failed (protective stop or shared failure guard)"
+    training_label = ("experimental SAC transfer; different training protocol" if args.sac_experimental else
+                      "all tuned on the same randomized plants")
+    fig.suptitle(f"Task {args.task}, {args.cost} cost, {INTERFACE[args.mode]}, {training_label}"
+                 f"\nmarkers = median of {max(len(r) for r in tuned['controllers'].values())} seeds, bars = min-max{note}", fontsize=9,
                  color=INK2, x=0.01, ha="left")
     fig.tight_layout()
-    fig.savefig(out / f"rmse_vs_speed_velocity{sfx}.png", dpi=150, facecolor=SURFACE)
-    print(f"saved results/metrics_velocity{sfx}.csv and results/rmse_vs_speed_velocity{sfx}.png")
+    fig.savefig(out / f"rmse_vs_speed_{args.mode}{sfx}.png", dpi=150, facecolor=SURFACE)
+    print(f"saved results/metrics_{args.mode}{sfx}.csv and results/rmse_vs_speed_{args.mode}{sfx}.png")
 
 
 if __name__ == "__main__":

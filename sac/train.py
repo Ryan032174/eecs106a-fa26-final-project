@@ -13,14 +13,18 @@ sys.path.insert(0, str(ROOT))
 
 from ppo import train as shared
 
+BENCHMARK_PROFILE = "integration-shared-v1"
+
 
 def parse_args(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--steps", type=int, default=1_500_000)
     parser.add_argument("--envs", type=int, default=4)
     parser.add_argument("--seed", type=int, default=0)
-    parser.add_argument("--task", choices=("circle", "figure8", "wrist"), default="circle")
-    parser.add_argument("--models-dir", type=Path, default=ROOT / "sac/models")
+    parser.add_argument("--task", choices=("circle", "figure8", "wrist"), default="figure8")
+    parser.add_argument("--cost", choices=("position", "pose"), default="position")
+    parser.add_argument("--reward", choices=("shaped", "exact"), default="shaped")
+    parser.add_argument("--models-dir", type=Path, default=ROOT / "sac/models/frozen")
     parser.add_argument("--logs-dir", type=Path, default=ROOT / "sac/logs")
     parser.add_argument("--buffer-size", type=int, default=300_000)
     parser.add_argument("--learning-starts", type=int, default=5_000)
@@ -32,6 +36,7 @@ def parse_args(argv=None):
     parser.add_argument("--eval-every", type=int, default=100_000)
     parser.add_argument("--validation-conditions", type=int, default=6)
     parser.add_argument("--overwrite", action="store_true")
+    parser.add_argument("--check-only", action="store_true")
     args = parser.parse_args(argv)
     for key in ("steps", "envs", "buffer_size", "batch_size", "eval_every", "validation_conditions"):
         if getattr(args, key) <= 0:
@@ -52,33 +57,48 @@ def parse_args(argv=None):
 
 
 def experiment_config(args):
-    # Reuse the PPO task's physical protocol, reset distribution and validation
-    # bank. PPO-specific optimization settings are removed from the SAC record.
-    base = shared.parse_args(["--task", args.task, "--steps", str(args.steps),
+    # Use integration's unchanged environment, reward and validation bank.
+    base = shared.parse_args(["--task", args.task, "--cost", args.cost, "--reward", args.reward,
+                              "--steps", str(args.steps),
                               "--envs", str(args.envs), "--seed", str(args.seed),
                               "--rollout-steps", "500", "--batch-size", "500",
                               "--eval-every", str(args.eval_every),
                               "--validation-conditions", str(args.validation_conditions),
-                              "--no-normalize-reward", "--out-dir", str(args.models_dir)])
+                              "--out-dir", str(args.models_dir)])
     config, conditions = shared.experiment_config(base, args.seed)
     config.pop("ppo")
-    config.pop("zero_init_actor")
     config.pop("log_interval_rollouts")
-    config.update(algorithm="SAC", pure_ppo=False, standalone_learned_controller=True,
-                  command_hold="full direct SAC command", learning_rate_final=args.learning_rate_final,
+    config.update(algorithm="SAC", benchmark_profile=BENCHMARK_PROFILE,
+                  learning_rate_final=args.learning_rate_final,
                   started_at_utc=datetime.now(timezone.utc).isoformat(),
-                  tensorboard_dir=str(args.logs_dir / "tensorboard" / f"{args.task}_seed{args.seed}"),
+                  tensorboard_dir=str(args.logs_dir / "tensorboard" / f"{args.task}_{args.cost}_seed{args.seed}"),
                   sac=dict(learning_rate=args.learning_rate, buffer_size=args.buffer_size,
                            learning_starts=args.learning_starts, batch_size=args.batch_size,
-                           gamma=.98, tau=.005, train_freq=1, gradient_steps=args.gradient_steps,
+                           gamma=.98 if args.reward == "shaped" else 1.0,
+                           tau=.005, train_freq=1, gradient_steps=args.gradient_steps,
                            ent_coef="auto_0.01", target_entropy="auto", target_update_interval=1,
                            policy_kwargs=dict(net_arch=dict(pi=[128, 128], qf=[128, 128]),
                                               activation_fn="Tanh", n_critics=2)),
                   initial_actor_log_std=-1.8,
                   replay_buffer_saved=False)
+    config["lr_schedule"] = "linear_to_final"
     for source in (ROOT / "sac").glob("*.py"):
         config["source_sha256"][str(source.relative_to(ROOT))] = hashlib.sha256(source.read_bytes()).hexdigest()
     return config, conditions
+
+
+def snapshot_sources(prefix, config):
+    """Save sources and matching binary assets without changing shared code."""
+    text_sources = {}
+    for relative in config["source_sha256"]:
+        source = ROOT / relative
+        if source.suffix.lower() == ".stl":
+            destination = prefix.with_name(prefix.name + "_source_assets") / relative
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            destination.write_bytes(source.read_bytes())
+        else:
+            text_sources[relative] = source.read_text(encoding="utf-8")
+    shared.write_json(prefix.with_name(prefix.name + "_source.json"), text_sources)
 
 
 def make_model(config, env, seed=0):
@@ -103,25 +123,27 @@ def train(args):
     from stable_baselines3.common.vec_env import DummyVecEnv, SubprocVecEnv, VecMonitor, VecNormalize
 
     torch.set_num_threads(1)
-    run_dir = args.models_dir / f"{args.task}_seed{args.seed}"
+    run_dir = args.models_dir / f"{args.task}_{args.cost}_seed{args.seed}"
     run_dir.mkdir(parents=True, exist_ok=True)
     prefix = run_dir / f"sac_seed{args.seed}"
     if not args.overwrite and any(run_dir.glob(f"sac_seed{args.seed}*")):
         raise FileExistsError(f"{run_dir} already contains a run; choose --models-dir or --overwrite")
     config, conditions = experiment_config(args)
     shared.write_json(run_dir / "config.json", config)
-    shared.snapshot_sources(prefix, config)
-    factories = [shared.make_env(i, args.seed, args.task, "position", config["constraint_penalty_weight"],
-                                 config["control_config"], config["reward_profile"], config["training_reset"])
+    snapshot_sources(prefix, config)
+    factories = [shared.make_env(i, args.seed, args.task, args.cost, config["constraint_penalty_weight"],
+                                 args.reward, "v1")
                  for i in range(args.envs)]
     workers = DummyVecEnv(factories) if args.envs == 1 else SubprocVecEnv(factories)
-    env = VecNormalize(VecMonitor(workers), norm_obs=False, norm_reward=False, gamma=.98)
+    env = VecNormalize(VecMonitor(workers), norm_obs=True, norm_reward=config["norm_reward"],
+                       clip_obs=config["clip_obs"], clip_reward=config["clip_reward"],
+                       gamma=config["sac"]["gamma"])
     model = callback = None
     try:
         model = make_model(config, env, args.seed)
         env.seed(args.seed * 1000)
         model.set_logger(shared.configure_training_logger(
-            args.logs_dir / f"{args.task}_sac_seed{args.seed}", config["tensorboard_dir"]))
+            args.logs_dir / f"{args.task}_{args.cost}_sac_seed{args.seed}", config["tensorboard_dir"]))
         # predict() and callback lifecycle are shared by SB3 PPO and SAC.
         callback = shared.make_callback(prefix, env, config, conditions)
         model.learn(total_timesteps=args.steps, callback=callback, log_interval=10)
@@ -139,5 +161,13 @@ def train(args):
         env.close()
 
 
+def main():
+    args = parse_args()
+    if args.check_only:
+        shared.preflight(shared.parse_args(["--task", args.task, "--cost", args.cost]))
+    else:
+        train(args)
+
+
 if __name__ == "__main__":
-    train(parse_args())
+    main()

@@ -15,6 +15,8 @@ column for UR5/UR5e/UR7e (150, 150, 150, 28, 28, 28 Nm), so the UR5e model is us
 as the UR7e model.
 
 Placeholders that must be measured or confirmed (see README):
+* GRIPPER_MASS_KG - Robotiq Hand-E (seen on the lab arm, Nov 23): 1.07 kg incl.
+  coupling per Robotiq's manual; the wrist-camera mount above it is NOT included (mass unknown).
 * Hand-E housing inertia and contact geometry are supplied approximations;
   confirm the mounting and TCP on the lab arm.
 * residual friction values in PlantParams - after UR's default friction
@@ -54,8 +56,11 @@ TORQUE_LIMITS = np.array([150.0, 150.0, 150.0, 28.0, 28.0, 28.0])
 # UR5e/UR7e max joint speed is 180 deg/s on all joints.
 VELOCITY_LIMITS = np.full(6, np.pi)
 
-GRIPPER_MASS_KG = 1.0  # Supplied Hand-E model, including both fingers.
-TCP_OFFSET_M = 0.135  # Supplied fingertip TCP along flange/tool z.
+# Gripper: the supplied Hand-E model (models/robotiq_hande: geometry, housing and finger
+# inertias; its bodies sum to HANDE_SOURCE_MASS_KG) scaled to Robotiq's 1.07 kg incl. coupling.
+GRIPPER_MASS_KG = 1.07  # Robotiq Hand-E incl. coupling (Robotiq manual, sec. 6.2); camera mount not included
+HANDE_SOURCE_MASS_KG = 1.0  # total mass of the bodies in models/robotiq_hande/hande.xml
+TCP_OFFSET_M = 0.135  # flange -> fingertips, the supplied model's tcp site (Lab 5 code uses 0.14 m)
 ARMATURE = 0.1
 
 PHYSICS_DT = 0.001  # 1 kHz integration; controllers run at <= 500 Hz.
@@ -105,7 +110,7 @@ def _mount_gripper(root: ET.Element, tool: ET.Element, mass_kg: float) -> None:
         for joint in list(body.findall("joint")):
             body.remove(joint)
         inertial = body.find("inertial")
-        scale = mass_kg / GRIPPER_MASS_KG
+        scale = mass_kg / HANDE_SOURCE_MASS_KG
         inertial.set("mass", str(float(inertial.get("mass")) * scale))
         inertia = np.fromstring(inertial.get("diaginertia"), sep=" ") * scale
         inertial.set("diaginertia", " ".join(map(str, inertia)))

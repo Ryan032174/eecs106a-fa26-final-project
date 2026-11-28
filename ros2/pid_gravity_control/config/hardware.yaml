@@ -1,0 +1,23 @@
+# Parameters for hardware_node. Override any value with  -p name:=value
+pid_gravity_hardware:
+  ros__parameters:
+    bench_root: ""            # path to the team repo; empty -> $UR7E_BENCH_ROOT or ~/eecs106a-fa26-final-project
+    dry_run: true             # true = compute + log, publish nothing, no controller switch
+    controller: PID+g         # PID+g | VelPID+FF | MPC | NMPC  (ur7e_bench controllers)
+    gains_file: ""            # results/tuned_gains_velocity_dr*.json; empty -> PID+g gains below
+    tuning_seed: 0
+    # PID+g gains (velocity interface, Lab 7 eq. 13): kp [1/s], ki [1/s^2], kd [-], i_limit [rad/s]
+    kp: 10.0
+    ki: 5.0
+    kd: 0.0
+    i_limit: 0.3
+    alpha: 1.0                # Lab 7 integrator leak (1 = none)
+    # Reference: the benchmark's own tasks (ur7e_bench/references.py)
+    task: figure8             # figure8 | wrist
+    speed: 0.25               # start at 25 % of the sim speed
+    # Loop and shared safety layer (identical for every controller)
+    rate_hz: 125.0
+    v_max: 1.0                # rad/s, Lab 7 cap; vector scaled to keep direction
+    a_max: 3.0                # rad/s^2 command rate limit
+    error_abort: 0.15         # rad
+    joint_state_timeout: 0.1  # s

@@ -18,7 +18,7 @@ sys.path.insert(0, str(ROOT))
 def prepare_rollout(results_dir, seed=0, speed=1.0, scenario="heldout", plant_index=0):
     import numpy as np
     import torch
-    from ur7e_bench.controllers.learned import load_ppo
+    from ppo.experimental_controller import load_ppo
     from ur7e_bench.env import UREnv
     from ur7e_bench.metrics import episode_cost, ppo_episode_cost, tracking_metrics
     from ur7e_bench.model import NOMINAL, PlantParams

@@ -53,8 +53,16 @@ INNER_KD = np.array([100.0, 100.0, 100.0, 25.0, 25.0, 25.0])
 
 # Model of UR's internal velocity servo for "velocity" mode. PLACEHOLDERS:
 # identify from velocity step responses on the lab UR7e.
+# Joint-position sensor noise measured on the lab UR7e (Nov 23, 62 s at rest,
+# /joint_states at 500 Hz): std 1.3-1.8e-5 rad per joint. Used by tuning, evaluation and RL.
+MEASURED_JOINT_NOISE_STD = 1.5e-5
+
 SERVO_DELAY_STEPS = 2       # transport delay in 2 ms stream steps (4 ms)
 UNSAFE_JOINT_ERR = 0.5      # shared tracking-error guard, radians
+# Torque mode: the robot's safety system protective-stops when a joint exceeds its speed
+# limit (velocity commands are clipped instead). PLACEHOLDER: the rated 180 deg/s; the
+# lab's safety configuration may set a lower limit (open question for staff).
+PROTECTIVE_STOP_SPEED = np.pi
 
 
 @dataclasses.dataclass
@@ -170,15 +178,23 @@ class UREnv:
             ori_lever_m=ori_lever_m,
         ))
 
-    def check_failure(self, ref, cost, tracking_guard=True) -> str:
-        """Identical failure policy for learned and classical controllers."""
+    def check_failure(self, ref, cost, tracking_guard=True, joint_ref=None) -> str:
+        """Identical failure policy for learned and classical controllers.
+
+        joint_ref: the joint reference the controller is actually tracking, for the joint
+        tracking-error guard (default ref). It differs from ref only for controllers that
+        track a re-planned feasible joint reference of the same task-space path
+        (controllers.factory.FeasibleReference); the cost always uses ref."""
         if not (np.all(np.isfinite(self.data.qpos)) and np.all(np.isfinite(self.data.qvel))
                 and np.isfinite(cost)):
             return "nonfinite_state_or_cost"
+        if self.mode == "torque" and np.any(np.abs(self.data.qvel) > PROTECTIVE_STOP_SPEED):
+            return "joint_speed_limit"           # the robot's protective stop (torque interface)
         if not tracking_guard:
             return ""
         i = ref.index(self.data.time)
-        if np.max(np.abs(ref.q[i] - self.data.qpos)) > UNSAFE_JOINT_ERR:
+        jr = ref if joint_ref is None else joint_ref
+        if np.max(np.abs(jr.q[jr.index(self.data.time)] - self.data.qpos)) > UNSAFE_JOINT_ERR:
             return "joint_tracking_error"
         if cost >= MAX_STREAM_COST:
             return "stream_cost_limit"
@@ -196,6 +212,7 @@ class UREnv:
 
         obs = self.reset(ref.q[0])
         controller.reset(ref)
+        joint_ref = getattr(controller, "tracked_reference", None)
         n = int(round(ref.duration * STREAM_HZ))
         every = max(1, int(round(STREAM_HZ / controller.rate_hz)))
         log = {k: [] for k in ("t", "q", "qd", "tau", "tcp", "q_ref", "tcp_ref", "sat", "tcp_R")}
@@ -203,7 +220,7 @@ class UREnv:
         command = None
         previous_tau = None
         failure_reason = ""
-        constraint_monitor = VelocityConstraintMonitor(
+        constraint_monitor = None if self.mode != "velocity" else VelocityConstraintMonitor(
             rate_hz=controller.rate_hz, dist_gain=getattr(controller, "dist_gain", 0.2),
             bandwidth=getattr(controller, "wv", SERVO_BANDWIDTH),
             speed_limit=getattr(controller, "vel_limit", VELOCITY_CMD_LIMIT),
@@ -241,7 +258,7 @@ class UREnv:
             log["sat"].append(sat)
             cost = self.sample_cost(ref, tau_ctrl, previous_tau, ori_lever_m)
             previous_tau = tau_ctrl.copy()
-            failure_reason = self.check_failure(ref, cost, tracking_guard)
+            failure_reason = self.check_failure(ref, cost, tracking_guard, joint_ref)
             if failure_reason:
                 break
         a = {k: np.array(v) for k, v in log.items()}

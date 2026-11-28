@@ -42,8 +42,7 @@ def test_policy_schema_and_residual_units_are_preserved():
     assert not np.all(np.isfinite(velocity_command(np.full(6, np.inf), .02, ref)))
 
 
-@pytest.mark.parametrize("normalize_reward", [False, True])
-def test_actual_ppo_checkpoint_and_normalization_round_trip(tmp_path, normalize_reward):
+def test_actual_ppo_checkpoint_and_normalization_round_trip(tmp_path):
     sb3 = pytest.importorskip("stable_baselines3")
     import gymnasium as gym
     import torch
@@ -64,8 +63,7 @@ def test_actual_ppo_checkpoint_and_normalization_round_trip(tmp_path, normalize_
             self.k += 1
             return self.np_random.normal(0, .1, 90).astype(np.float32), -float(action @ action), self.k == 7, False, {}
 
-    venv = VecNormalize(VecMonitor(DummyVecEnv([ToyEnv])), norm_obs=True,
-                        norm_reward=normalize_reward, clip_reward=float("inf"), gamma=1.0)
+    venv = VecNormalize(VecMonitor(DummyVecEnv([ToyEnv])), norm_obs=True, norm_reward=False, gamma=1.0)
     try:
         model = sb3.PPO("MlpPolicy", venv, n_steps=8, batch_size=8, gamma=1.0,
                         policy_kwargs=dict(net_arch=[16, 16]), seed=11, device="cpu")
@@ -118,64 +116,9 @@ def test_training_cli_validates_budgets_and_distinct_seeds():
     defaults = trainer.parse_args([])
     assert defaults.steps == 1_000_000 and defaults.envs == 8
     assert defaults.constraint_penalty == 1000.0
-    assert defaults.control_mode == "pure_ppo" and defaults.reward_profile == "tracking-v3"
-    assert defaults.normalize_reward and defaults.log_std_init == -1.8
-    assert defaults.episode_steps == 128 and defaults.random_start_probability == .8
-    legacy = trainer.parse_args(["--control-mode", "legacy"])
-    assert not legacy.normalize_reward and legacy.log_std_init == -1.0
-    assert legacy.reward_profile == "benchmark" and legacy.episode_steps is None
-    smoother = trainer.parse_args(["--normalize-reward", "--log-std-init", "-2"])
-    assert smoother.normalize_reward and smoother.log_std_init == -2.0
     circle = trainer.parse_args(["--task", "circle", "--check-only", "--constraint-penalty", "2000"])
     assert circle.task == "circle" and circle.check_only and circle.constraint_penalty == 2000
     for argv in (["--steps", "0"], ["--batch-size", "7"], ["--validation-seed", "9999"],
-                 ["--seeds", "0", "0"], ["--constraint-penalty", "-1"], ["--constraint-penalty", "nan"],
-                 ["--log-std-init", "nan"], ["--velocity-scale", "0"],
-                 ["--random-start-probability", "nan"], ["--episode-steps", "0"],
-                 ["--initial-error-std", "-1"], ["--learning-rate-final", "1"]):
+                 ["--seeds", "0", "0"], ["--constraint-penalty", "-1"], ["--constraint-penalty", "nan"]):
         with pytest.raises(SystemExit):
             trainer.parse_args(argv)
-
-
-def test_source_snapshot_preserves_binary_gripper_assets(tmp_path):
-    trainer = trainer_module()
-    sources = ["models/robotiq_hande/hande.xml", "models/robotiq_hande/assets/hande.stl"]
-    prefix = tmp_path / "ppo_seed0"
-    trainer.snapshot_sources(prefix, {"source_sha256": dict.fromkeys(sources)})
-    snapshot = json.loads((tmp_path / "ppo_seed0_source.json").read_text())
-    assert snapshot[sources[0]] == (trainer.ROOT / sources[0]).read_text(encoding="utf-8")
-    assert (tmp_path / "ppo_seed0_source_assets" / sources[1]).read_bytes() == (trainer.ROOT / sources[1]).read_bytes()
-
-
-def test_pure_ppo_checkpoint_preserves_fixed_inputs_and_direct_actions(tmp_path):
-    sb3 = pytest.importorskip("stable_baselines3")
-    import gymnasium as gym
-    import torch
-    from stable_baselines3.common.vec_env import DummyVecEnv, VecNormalize
-
-    torch.set_num_threads(1)
-
-    class ToyEnv(gym.Env):
-        observation_space = gym.spaces.Box(-np.inf, np.inf, (90,), np.float32)
-        action_space = gym.spaces.Box(-1, 1, (6,), np.float32)
-
-        def reset(self, *, seed=None, options=None):
-            return np.zeros(90, np.float32), {}
-
-    env = VecNormalize(DummyVecEnv([ToyEnv]), norm_obs=False, norm_reward=True)
-    try:
-        model = sb3.PPO("MlpPolicy", env, n_steps=8, batch_size=8, seed=11,
-                        policy_kwargs=dict(net_arch=[16, 16]), device="cpu")
-        config = dict(cost_protocol=COST_PROTOCOL, task="circle", cost="position",
-                      control_config=dict(mode="pure_ppo", velocity_scale=1.0))
-        trainer_module().save_checkpoint(model, env, tmp_path / "ppo_seed11", config)
-        loaded = load_ppo(11, tmp_path, expected_task="circle", expected_cost="position")
-        ref = ReferenceStub()
-        obs = SimpleNamespace(q=np.zeros(6), qd=np.ones(6) * .1, t=.3)
-        raw = build_obs(obs.q, obs.qd, obs.t, ref, np.zeros(6), config["control_config"])
-        expected, _ = model.predict(raw, deterministic=True)
-        loaded.reset(ref)
-        np.testing.assert_array_equal(loaded.act(obs, ref), expected)
-        assert loaded.obs_mean is None
-    finally:
-        env.close()

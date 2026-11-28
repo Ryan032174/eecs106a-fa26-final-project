@@ -1,0 +1,101 @@
+{
+  "classification": "experimental transfer evaluation; excluded from frozen benchmark tables",
+  "branch": "RL-models",
+  "integration_base": "bfc65e7c4c8e9bec2d9dede2f55b31e3c0d09e87",
+  "nov24_merge": "6ea42a593c764a4171447c66695069285eac001d",
+  "training_head_contains_nov24_merge": false,
+  "training_git_commit": "43a42ce71cd3289414454f42552414adb1bbf6a6",
+  "started_at_utc": "2026-11-26T23:13:28.782538+00:00",
+  "requested_transitions": 1000000,
+  "evaluated_checkpoint_transitions": 400000,
+  "policy_sha256": "fa22eee7b1d87e40d0f3f4a1fc5c5416b631f8224d239dee3333f7cd6902f642",
+  "vecnorm_sha256": "8baa097235ed3a0bf58168a7888dc42986d7e4b7a2062be6c14764843711d044",
+  "task": "circle",
+  "cost": "position",
+  "training_reward_profile": "tracking-v3",
+  "training_noise_std": 0.0001,
+  "integration_noise_std": 1.5e-05,
+  "training_gripper_mass_kg": 1.0,
+  "integration_gripper_mass_kg": 1.07,
+  "training_reset": {
+    "episode_steps": 128,
+    "random_start_probability": 0.8,
+    "initial_error_std": 0.015,
+    "plant_refresh_episodes": 8
+  },
+  "training_control": {
+    "mode": "pure_ppo",
+    "velocity_scale": 1.0
+  },
+  "summary": [
+    {
+      "scenario": "held-out randomized plants",
+      "episodes": 16,
+      "failures": 0,
+      "mean_ee_rmse_mm": 3.455022811031555,
+      "worst_ee_peak_mm": 12.290422768785737,
+      "speed_constraint_count": 0,
+      "acceleration_constraint_count": 46,
+      "mean_ppo_episode_cost": 2875.3498989191703
+    },
+    {
+      "scenario": "unmodeled +2 kg payload (out of distribution)",
+      "episodes": 4,
+      "failures": 0,
+      "mean_ee_rmse_mm": 3.68460215376476,
+      "worst_ee_peak_mm": 13.245457119560827,
+      "speed_constraint_count": 0,
+      "acceleration_constraint_count": 15,
+      "mean_ppo_episode_cost": 3750.3516009867963
+    }
+  ],
+  "source_sha256_at_training": {
+    "ur7e_bench/env.py": "c98f1d20fbd944593d029d63e33449ef7f282c44d362fade0736a79b3db22416",
+    "ur7e_bench/rl_env.py": "02fe7fee373b7beea4ff3ac1a0d32c4575d3ef9eae4b550bd7cc956d225beca9",
+    "ur7e_bench/model.py": "eb76015d15168677e775a026587cd19c3c77a8bca88bba206b88f3e990eb3e69",
+    "ur7e_bench/metrics.py": "936ca0ca8717fec9897bf2a440315b7e33ad4907a4ec74feefcf280740aaa887",
+    "ur7e_bench/constraints.py": "fc5183fa6b7f5043f00a2cdf24a7069fe740084bd06a461017d8d8e271c57545",
+    "ur7e_bench/randomization.py": "58b30c620160c9b747c034ad1e8b7e441cf7ffcd6e6326e3899587b7dd32057c",
+    "ur7e_bench/policy_interface.py": "9c8879fd52863c2e11a9a88594d214cfd9816f7e8a299b63886f9ab93137fd29"
+  },
+  "current_protocol_sha256": {
+    "ur7e_bench/env.py": "825b1aa6960b36854248fd82c1dc2c529f22898ae1ade072c7dc6309953f5a37",
+    "ur7e_bench/rl_env.py": "2621026ab22b01499464712709a96c8575b30f26bbae42b1111cd49c7639c656",
+    "ur7e_bench/model.py": "337ffb731414a07051031b5460950c3d19a4ee75746b18c032f209364289de07",
+    "ur7e_bench/metrics.py": "936ca0ca8717fec9897bf2a440315b7e33ad4907a4ec74feefcf280740aaa887",
+    "ur7e_bench/constraints.py": "e77ba8786db68448cb369d8fafc63cf6d870b968eb7de4e8a0ae32ea3e804e7d",
+    "ur7e_bench/randomization.py": "58b30c620160c9b747c034ad1e8b7e441cf7ffcd6e6326e3899587b7dd32057c",
+    "ur7e_bench/policy_interface.py": "cbffcc5378be79a2a2431548950ae3589f0b71e2fbcba0eb946a43273749f2da"
+  },
+  "latest_manifest_budget_at_audit": {
+    "transitions": 500000,
+    "stream_steps": 4996061,
+    "physics_steps": 9992122,
+    "simulated_time_s": 9992.122,
+    "completed_or_failed_episodes": 4429,
+    "failed_episodes": 200,
+    "speed_constraint_count": 0,
+    "acceleration_constraint_count": 44830,
+    "constraint_penalty_total": 533051200.0,
+    "wall_s": 7899.08870409,
+    "validation_wall_s": 48.09279565200268,
+    "training_wall_s": 7850.995908437997,
+    "validation_episodes": 36,
+    "validation_stream_steps": 146640,
+    "validation_simulated_time_s": 293.28
+  },
+  "validation_at_evaluated_checkpoint": {
+    "transitions": "400000",
+    "failures": "0",
+    "episodes": "6",
+    "failure_rate": "0.0",
+    "episode_cost": "2.406557611320382e-05",
+    "training_episode_cost": "2.406557611320382e-05",
+    "ppo_episode_cost": "500.240655761132",
+    "speed_constraint_count": "0",
+    "acceleration_constraint_count": "3",
+    "ee_rmse_mm": "3.5084082915541823",
+    "position_mse_m2": "1.248482112444668e-05",
+    "wall_s": "6295.359570812001"
+  }
+}

@@ -1,4 +1,11 @@
-# Current PPO rewards and training results
+# Historical experimental PPO rewards and training results
+
+This report records the earlier `tracking-v3` experiment, not the frozen Nov 26
+integration benchmark. That experiment used placeholder noise and a 1.0 kg
+gripper. Its results must not be combined with the frozen tables. After the
+Nov 27 integration, the default trainer uses integration's shared environment
+and objective; the archived direct-action policies use explicit experimental
+adapters. See [the SAC integration audit](../sac/reports/INTEGRATION_AUDIT.md).
 
 This report describes the completed circle tracking experiment in
 `ppo/models/ppo_pure_circle_1p5m_seed0`, using the `pure_ppo` command interface and

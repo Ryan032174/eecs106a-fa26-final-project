@@ -54,7 +54,7 @@ class VelocityConstraintMonitor:
 
     def __init__(self, rate_hz=50.0, dist_gain=0.2, bandwidth=SERVO_BANDWIDTH,
                  speed_limit=VELOCITY_CMD_LIMIT, acceleration_limit=SERVO_ACC_LIMIT):
-        if not all(np.isfinite(v) and v > 0 for v in (rate_hz, bandwidth, speed_limit, acceleration_limit)) or not 0 <= dist_gain <= 1:
+        if not all(np.all(np.isfinite(v)) and np.all(np.asarray(v) > 0) for v in (rate_hz, bandwidth, speed_limit, acceleration_limit)) or not 0 <= dist_gain <= 1:
             raise ValueError("invalid nominal velocity observer parameters")
         self.dt, self.dist_gain, self.bandwidth = 1.0 / rate_hz, dist_gain, bandwidth
         self.speed_limit, self.acceleration_limit = speed_limit, acceleration_limit

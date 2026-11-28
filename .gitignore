@@ -2,6 +2,9 @@ models/ur5e/_generated*.xml
 results/_tmp_*
 third_party/
 __pycache__/
+ros2/build/
+ros2/install/
+ros2/log/
 .pytest_cache/
 pytest-cache-files-*/
 *.pyc
@@ -9,14 +12,13 @@ pytest-cache-files-*/
 .venv-wsl/
 results/ppo_*
 *.zip
+*.tgz
+*.tar.gz
 *.pdf
 *.pkl
 *.pt
 *.pth
 *.ckpt
-sac/logs/
-sac/models/**
-!sac/models/.gitkeep
 
 # Editors / OS
 .vscode/
@@ -25,6 +27,17 @@ sac/models/**
 Thumbs.db
 desktop.ini
 .ipynb_checkpoints/
+results/logs/
+results/*.partial.json
+team.bundle
+*.bundle
+results/tensorboard/
+results/videos/
+hardware/
 
+# Local RL artifacts; sources and model placeholders stay versioned.
 ppo/models/**
 !ppo/models/.gitkeep
+sac/logs/
+sac/models/**
+!sac/models/.gitkeep

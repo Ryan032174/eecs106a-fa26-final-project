@@ -18,23 +18,35 @@ from .base import Controller, NominalDynamics
 
 
 class ComputedTorque(Controller):
-    """tau = M(q) (qdd_ref + Kd e_dot + Kp e) + C(q, qd) qd   (no gravity term)."""
+    """tau = M(q) (qdd_ref + Kd e_dot + Kp e + Ki int(e)) + C(q, qd) qd   (no gravity term).
+
+    ki_frac > 0 adds the standard integral term (PID computed torque, Ki = ki_frac wn^3),
+    with the integral clamped at +-i_limit rad s, so model error (payload, friction) leaves
+    no steady offset. ki_frac = 0 is classic PD computed torque."""
 
     output = "torque"
 
-    def __init__(self, wn: float = 30.0, zeta: float = 1.0, rate_hz: float = 500.0,
-                 name: str = "CTC"):
+    def __init__(self, wn: float = 30.0, zeta: float = 1.0, ki_frac: float = 0.0,
+                 i_limit: float = 0.05, rate_hz: float = 500.0, name: str = "CTC"):
         self.dyn = NominalDynamics()
         self.kp = wn**2
         self.kd = 2 * zeta * wn
+        self.ki = ki_frac * wn**3
+        self.i_limit = i_limit
         self.rate_hz = rate_hz
         self.name = name
+
+    def reset(self, ref):
+        self.integ = np.zeros(6)
+        self.dt = 1.0 / self.rate_hz
 
     def act(self, obs, ref):
         q_r, qd_r, qdd_r = ref.at(obs.t)
         e = q_r - obs.q
         ed = qd_r - obs.qd
-        a = qdd_r + self.kd * ed + self.kp * e
+        if self.ki:
+            self.integ = np.clip(self.integ + e * self.dt, -self.i_limit, self.i_limit)
+        a = qdd_r + self.kd * ed + self.kp * e + self.ki * self.integ
         return self.dyn.inverse(obs.q, obs.qd, a)
 
 

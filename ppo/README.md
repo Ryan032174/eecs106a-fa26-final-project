@@ -1,8 +1,9 @@
 # PPO trajectory tracking
 
-PPO training and visualization now live in this folder. Shared robot physics,
-tracking rewards, and controller adapters remain in `ur7e_bench/` so SAC uses the
-same task implementation.
+PPO training and visualization live in this folder. The trainer uses integration's
+unchanged shared environment, measured noise, 1.07 kg Hand-E, shaped/exact reward
+modes and exact-objective checkpoint selection. Shared implementation stays in
+`ur7e_bench/`; the `scripts/` entry points remain compatibility wrappers.
 
 - `train.py`: PPO trainer, validation, and checkpoint saving.
 - `view.py`: deterministic policy trajectory replay.
@@ -22,8 +23,12 @@ wsl -d Ubuntu -- bash /mnt/c/Users/marco/CODE/eecs106a-fa26-final-project/ppo/vi
 ```
 
 The viewer defaults to `ppo/models/ppo_pure_circle_1p5m_seed0`.
+That is an archived experimental `tracking-v3` run, not a frozen-benchmark result.
+`experimental_interface.py` and `experimental_controller.py` preserve its original
+observation/action semantics without modifying the shared benchmark interface.
 The older `scripts/train_ppo.py`, `scripts/view_ppo.py`, and shell entry points
 remain compatibility wrappers. Archived manifests and source snapshots retain
 their original paths as experiment provenance; new runs record current paths.
 
-Reward details are in [the reward report](../docs/CURRENT_PPO_REWARDS.md).
+The frozen protocol is in [PPO benchmark protocol](../docs/PPO_BENCHMARK.md).
+The earlier experiment is in [the historical reward report](../docs/CURRENT_PPO_REWARDS.md).
