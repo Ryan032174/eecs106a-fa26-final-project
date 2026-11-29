@@ -18,7 +18,7 @@ exit it sends zeros and switches back.
 
   ros2 run pid_gravity_control hardware_node --ros-args -p dry_run:=false -p speed:=0.25
   ros2 run pid_gravity_control hardware_node --ros-args -p controller:=PPO -p rate_hz:=100.0 \
-      -p policy_file:=<repo>/hardware/ppo_figure8_position_seed0.npz -p speed:=0.25
+      -p policy_file:=<repo>/hardware/ppo_tracking_figure8_position_seed0.npz -p speed:=0.25
 """
 from __future__ import annotations
 

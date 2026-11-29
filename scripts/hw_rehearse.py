@@ -11,7 +11,7 @@ then scores it with the node's hardware_metrics. Use it
   controller's compute time against the loop period on the lab PC.
 
     python scripts/hw_rehearse.py --controller PID+g --gains-file results/tuned_gains_velocity_dr.json
-    python scripts/hw_rehearse.py --controller PPO --policy-file hardware/ppo_figure8_position_seed0.npz
+    python scripts/hw_rehearse.py --controller PPO --policy-file hardware/ppo_tracking_figure8_position_seed0.npz
     python scripts/hw_rehearse.py --controller "PPO residual" --policy-file hardware/residual_figure8_position_seed0.npz
     python scripts/hw_rehearse.py --all --speed 0.25        # the hardware shortlist, one line each
 """
@@ -90,7 +90,7 @@ def rehearse(name, *, gains_file="", policy_file="", seed=0, task="figure8", spe
 
 
 SHORTLIST = [("PID+g", "gains"), ("PID+ModelFF (feasible ref)", "gains"), ("MPC (feasible ref)", "gains"),
-             ("PPO", "hardware/ppo_figure8_position_seed0.npz"),
+             ("PPO", "hardware/ppo_tracking_figure8_position_seed0.npz"),
              ("PPO residual", "hardware/residual_figure8_position_seed0.npz")]
 
 
