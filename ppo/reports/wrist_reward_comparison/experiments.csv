@@ -1,0 +1,5 @@
+experiment,task,cost,seed,reward,status,requested_steps,actual_steps,selected_step,model_dir
+figure8_position_shaped_seed0,figure8,position,0,shaped,interrupted,3000000,1428000,1000000,ppo/models/frozen/figure8_position
+figure8_position_tracking_seed0,figure8,position,0,tracking,running,1000000,708000,700000,ppo/models/tracking_figure8_position_1m_seed0
+wrist_pose_shaped_1m_seed0,wrist,pose,0,shaped,queued,1000000,0,,ppo/models/wrist_pose_shaped_1m_seed0
+wrist_pose_tracking_1m_seed0,wrist,pose,0,tracking,queued,1000000,0,,ppo/models/wrist_pose_tracking_1m_seed0

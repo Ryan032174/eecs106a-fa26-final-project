@@ -3,8 +3,9 @@
 Usage: python scripts/train_ppo.py --steps 1000000 --envs 8 --seeds 0 1 2
 Install requirements-ppo.txt first. See docs/PPO_BENCHMARK.md for the protocol.
 
-Raw return is negative scaled benchmark cost plus large MPC-constraint penalties.
-VecNormalize normalizes observations ONLY. Every saved
+The default shaped reward rescales the shared stream cost and failure/constraint
+charges; exact mode retains the raw benchmark mapping. VecNormalize normalizes
+observations and, in shaped mode, rewards. Every saved
 policy has its own normalization snapshot and checksums. Checkpoints are selected
 on a fixed, separate validation bank, never the held-out evaluation plants.
 """
@@ -61,9 +62,10 @@ def parse_args(argv=None):
     ap.add_argument("--tensorboard-dir", type=pathlib.Path,
                     help="event root (default: out-dir/tensorboard), one subdirectory per seed")
     ap.add_argument("--overwrite", action="store_true")
-    ap.add_argument("--reward", choices=("shaped", "exact"), default="shaped",
+    ap.add_argument("--reward", choices=("shaped", "exact", "tracking"), default="shaped",
                     help="training reward: 'shaped' (learnable scale, default) or 'exact' (raw shared "
-                         "objective); checkpoints are selected on the exact objective either way")
+                         "objective) or optional 'tracking' (broad/fine shared-cost bonuses); "
+                         "checkpoints are always selected on the exact objective")
     ap.add_argument("--constraint-penalty", type=float, default=DEFAULT_CONSTRAINT_PENALTY,
                     help="negative reward per violating joint/constraint per 20 ms (0 disables)")
     ap.add_argument("--interface", choices=("v1", "v2"), default="v1",
@@ -71,6 +73,9 @@ def parse_args(argv=None):
                          "features at 100 Hz decisions (policy_interface.INTERFACES)")
     ap.add_argument("--lr-schedule", choices=("constant", "linear"), default="constant",
                     help="learning rate: constant 3e-4, or linear decay 3e-4 -> 0 over the run")
+    ap.add_argument("--ppo-profile", choices=("standard", "precision"), default="standard",
+                    help="precision: actor LR 1e-4 -> 3e-5, independent critic LR 3e-4, "
+                         "clip 0.1, KL target 0.01, initial log std -2; shared reward/interface unchanged")
     ap.add_argument("--residual-base", metavar="CONTROLLER",
                     help="residual RL: learn a correction on top of this tuned velocity controller, e.g. "
                          "\"PID+ModelFF (feasible ref)\"; its gains come from results/tuned_gains_velocity_dr*.json "
@@ -97,6 +102,8 @@ def parse_args(argv=None):
         ap.error("--constraint-penalty must be finite and nonnegative")
     if args.residual_base and args.interface != "v1":
         ap.error("--residual-base uses the v1 interface")
+    if args.reward == "tracking" and args.residual_base:
+        ap.error("--reward tracking is a pure PPO experiment without a residual base")
     return args
 
 
@@ -180,10 +187,14 @@ def experiment_config(args, seed):
     paths = [p for p in paths if not p.name.startswith("_generated")]
     ppo = dict(n_steps=args.rollout_steps, batch_size=args.batch_size, learning_rate=3e-4,
                # shaped: 0.98 per 20 ms decision (~1 s horizon); v2 decides every 10 ms -> 0.99
-               gamma=(0.98 if spec["rate_hz"] <= 50 else 0.99) if args.reward == "shaped" else 1.0, gae_lambda=0.95, ent_coef=0.0,
+               gamma=(0.98 if spec["rate_hz"] <= 50 else 0.99) if args.reward != "exact" else 1.0, gae_lambda=0.95, ent_coef=0.0,
                clip_range=0.2, target_kl=0.02,
                n_epochs=10, vf_coef=0.5, max_grad_norm=0.5, normalize_advantage=True,
                policy_kwargs=dict(net_arch=dict(pi=[256, 256], vf=[256, 256]), log_std_init=-1.0))
+    precision = args.ppo_profile == "precision"
+    if precision:
+        ppo.update(learning_rate=1e-4, clip_range=0.1, target_kl=0.01)
+        ppo["policy_kwargs"]["log_std_init"] = -2.0
     conditions = training_conditions(args.validation_conditions, seed=args.validation_seed)
     base_params, base_file, base_sha, base_seed = residual_gains(args, seed)
     config = dict(
@@ -198,7 +209,13 @@ def experiment_config(args, seed):
         constraint_evaluation="raw command and measured velocity before clipping; nominal input-offset observer",
         trajectory_config=CIRCLE_CONFIG if args.task == "circle" else {"task": args.task},
         requested_transitions=args.steps, envs=args.envs, environment_seeds=[seed * 1000 + i for i in range(args.envs)],
-        policy_interface=args.interface, lr_schedule=args.lr_schedule,
+        policy_interface=args.interface, lr_schedule="linear_floor" if precision else args.lr_schedule,
+        ppo_profile=args.ppo_profile,
+        optimizer=dict(implementation="ppo.precision.PrecisionPPO" if precision else "stable_baselines3.PPO",
+                       actor_learning_rate_initial=ppo["learning_rate"],
+                       actor_learning_rate_final=3e-5 if precision else (0.0 if args.lr_schedule == "linear" else ppo["learning_rate"]),
+                       critic_learning_rate=3e-4 if precision else "same as actor",
+                       critic_continues_after_actor_kl_stop=precision),
         rate_hz=spec["rate_hz"], stream_hz=STREAM_HZ, physics_dt=PHYSICS_DT,
         observation_dim=spec["obs_dim"],
         observation_order=["q_ref-q", "qd_ref-qd", "q", "qd", "future_q-q", "previous_action"]
@@ -208,7 +225,12 @@ def experiment_config(args, seed):
         command_hold="full command including feedforward", sensor_noise_std=MEASURED_JOINT_NOISE_STD,
         weights=dict(w_tau=W_TAU, w_dtau=W_DTAU, ori_lever_m=0.1 if args.cost == "pose" else 0.0),
         reward_scale=REWARD_SCALE, reward_mode=args.reward, norm_obs=True,
-        norm_reward=args.reward == "shaped", clip_obs=10.0, clip_reward=100.0,
+        norm_reward=args.reward != "exact", clip_obs=10.0, clip_reward=100.0,
+        training_reward_profile="shared-cost-multiscale-v1" if args.reward == "tracking" else args.reward,
+        training_reward_parameters=(dict(broad_width_m=0.02, fine_width_m=0.003, fine_weight=0.5,
+                                         violation_exponent=0.1, failure_reward=-5.0,
+                                         raw_joint_reference_bonus=False)
+                                    if args.reward == "tracking" else None),
         termination="natural completion and failure are terminal; truncated=False",
         failure_policy=dict(joint_error_rad=UNSAFE_JOINT_ERR, max_stream_cost=MAX_STREAM_COST,
                             failure_cost=FAILURE_COST, benchmark_failure_cost="infinity"),
@@ -319,6 +341,7 @@ def make_callback(prefix, vecnorm, config, conditions, reference_factory=None):
                           speed_constraint_count=sum(row["speed_constraint_count"] for row in rows),
                           acceleration_constraint_count=sum(row["acceleration_constraint_count"] for row in rows),
                           ee_rmse_mm=float(np.mean([row["ee_rmse_mm"] for row in rows])),
+                          ori_rms_deg=float(np.mean([row["ori_rms_deg"] for row in rows])),
                           wall_s=time.perf_counter() - self.started)
             for key, value in record.items():
                 if key != "transitions" and math.isfinite(value):
@@ -408,10 +431,16 @@ def train(args, seed):
                         clip_reward=100.0, gamma=config["ppo"]["gamma"])
     try:
         ppo_kwargs = dict(config["ppo"])
+        model_class = PPO
+        if config["ppo_profile"] == "precision":
+            from ppo.precision import LinearFloorSchedule, PrecisionPPO
+            model_class = PrecisionPPO
+            ppo_kwargs["learning_rate"] = LinearFloorSchedule()
+            ppo_kwargs["critic_learning_rate"] = config["optimizer"]["critic_learning_rate"]
         if config["lr_schedule"] == "linear":
             lr0 = ppo_kwargs["learning_rate"]
             ppo_kwargs["learning_rate"] = lambda progress_remaining: lr0 * progress_remaining
-        model = PPO("MlpPolicy", venv, seed=seed, device="cpu", verbose=1, **ppo_kwargs)
+        model = model_class("MlpPolicy", venv, seed=seed, device="cpu", verbose=1, **ppo_kwargs)
         venv.seed(seed * 1000)  # override SB3's default seed+rank to match the recorded worker seeds
         model.set_logger(configure_training_logger(prefix, config["tensorboard_dir"]))
         callback = make_callback(prefix, venv, config, conditions)

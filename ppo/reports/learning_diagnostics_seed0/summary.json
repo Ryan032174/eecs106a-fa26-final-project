@@ -1,0 +1,488 @@
+{
+  "last_tensorboard_step": 1204000,
+  "validation": [
+    {
+      "transitions": "0",
+      "failures": "4",
+      "episodes": "6",
+      "failure_rate": "0.6666666666666666",
+      "episode_cost": "inf",
+      "training_episode_cost": "0.05681258449475998",
+      "ppo_episode_cost": "5047968.125844948",
+      "speed_constraint_count": "0",
+      "acceleration_constraint_count": "0",
+      "ee_rmse_mm": "114.85311278936143",
+      "wall_s": "6.678436794998561"
+    },
+    {
+      "transitions": "100000",
+      "failures": "2",
+      "episodes": "6",
+      "failure_rate": "0.3333333333333333",
+      "episode_cost": "inf",
+      "training_episode_cost": "0.027836467236616508",
+      "ppo_episode_cost": "3760878.3646723665",
+      "speed_constraint_count": "0",
+      "acceleration_constraint_count": "0",
+      "ee_rmse_mm": "59.9949887203795",
+      "wall_s": "181.6957176830001"
+    },
+    {
+      "transitions": "200000",
+      "failures": "5",
+      "episodes": "6",
+      "failure_rate": "0.8333333333333334",
+      "episode_cost": "inf",
+      "training_episode_cost": "0.05594384962897991",
+      "ppo_episode_cost": "5464359.43849629",
+      "speed_constraint_count": "0",
+      "acceleration_constraint_count": "0",
+      "ee_rmse_mm": "89.36073180449982",
+      "wall_s": "342.98074946999986"
+    },
+    {
+      "transitions": "300000",
+      "failures": "4",
+      "episodes": "6",
+      "failure_rate": "0.6666666666666666",
+      "episode_cost": "inf",
+      "training_episode_cost": "0.04390611794877015",
+      "ppo_episode_cost": "4517239.061179488",
+      "speed_constraint_count": "0",
+      "acceleration_constraint_count": "0",
+      "ee_rmse_mm": "73.207332454421",
+      "wall_s": "492.4420755559986"
+    },
+    {
+      "transitions": "400000",
+      "failures": "0",
+      "episodes": "6",
+      "failure_rate": "0.0",
+      "episode_cost": "0.002798519250860762",
+      "training_episode_cost": "0.002798519250860762",
+      "ppo_episode_cost": "27.98519250860762",
+      "speed_constraint_count": "0",
+      "acceleration_constraint_count": "0",
+      "ee_rmse_mm": "52.10634875464867",
+      "wall_s": "740.6537754719975"
+    },
+    {
+      "transitions": "500000",
+      "failures": "0",
+      "episodes": "6",
+      "failure_rate": "0.0",
+      "episode_cost": "0.0008168449352045117",
+      "training_episode_cost": "0.0008168449352045117",
+      "ppo_episode_cost": "8.168449352045117",
+      "speed_constraint_count": "0",
+      "acceleration_constraint_count": "0",
+      "ee_rmse_mm": "28.37661877700367",
+      "wall_s": "1089.5064272269992"
+    },
+    {
+      "transitions": "600000",
+      "failures": "0",
+      "episodes": "6",
+      "failure_rate": "0.0",
+      "episode_cost": "0.000578101706306841",
+      "training_episode_cost": "0.000578101706306841",
+      "ppo_episode_cost": "5.78101706306841",
+      "speed_constraint_count": "0",
+      "acceleration_constraint_count": "0",
+      "ee_rmse_mm": "23.910695240278926",
+      "wall_s": "1441.96594387"
+    },
+    {
+      "transitions": "700000",
+      "failures": "0",
+      "episodes": "6",
+      "failure_rate": "0.0",
+      "episode_cost": "0.000515310088093642",
+      "training_episode_cost": "0.000515310088093642",
+      "ppo_episode_cost": "5.15310088093642",
+      "speed_constraint_count": "0",
+      "acceleration_constraint_count": "0",
+      "ee_rmse_mm": "22.535425472587054",
+      "wall_s": "1813.4339706909996"
+    },
+    {
+      "transitions": "800000",
+      "failures": "0",
+      "episodes": "6",
+      "failure_rate": "0.0",
+      "episode_cost": "0.0004942170154990344",
+      "training_episode_cost": "0.0004942170154990344",
+      "ppo_episode_cost": "4.942170154990343",
+      "speed_constraint_count": "0",
+      "acceleration_constraint_count": "0",
+      "ee_rmse_mm": "22.075767111886332",
+      "wall_s": "2162.6412500439983"
+    },
+    {
+      "transitions": "900000",
+      "failures": "0",
+      "episodes": "6",
+      "failure_rate": "0.0",
+      "episode_cost": "0.0004235727409639702",
+      "training_episode_cost": "0.0004235727409639702",
+      "ppo_episode_cost": "4.235727409639702",
+      "speed_constraint_count": "0",
+      "acceleration_constraint_count": "0",
+      "ee_rmse_mm": "20.42862458455387",
+      "wall_s": "2518.9287708890006"
+    },
+    {
+      "transitions": "1000000",
+      "failures": "0",
+      "episodes": "6",
+      "failure_rate": "0.0",
+      "episode_cost": "0.0003357773215316518",
+      "training_episode_cost": "0.0003357773215316518",
+      "ppo_episode_cost": "3.357773215316518",
+      "speed_constraint_count": "0",
+      "acceleration_constraint_count": "0",
+      "ee_rmse_mm": "18.109553700416797",
+      "wall_s": "2849.035785608001"
+    },
+    {
+      "transitions": "1100000",
+      "failures": "0",
+      "episodes": "6",
+      "failure_rate": "0.0",
+      "episode_cost": "0.0003585011809970762",
+      "training_episode_cost": "0.0003585011809970762",
+      "ppo_episode_cost": "3.5850118099707617",
+      "speed_constraint_count": "0",
+      "acceleration_constraint_count": "0",
+      "ee_rmse_mm": "18.763346592530326",
+      "wall_s": "3218.3375225620002"
+    },
+    {
+      "transitions": "1200000",
+      "failures": "1",
+      "episodes": "6",
+      "failure_rate": "0.16666666666666666",
+      "episode_cost": "inf",
+      "training_episode_cost": "0.010651662002026547",
+      "ppo_episode_cost": "708506.5166200204",
+      "speed_constraint_count": "0",
+      "acceleration_constraint_count": "0",
+      "ee_rmse_mm": "20.505065042764205",
+      "wall_s": "3501.6680220749986"
+    }
+  ],
+  "windows": [
+    {
+      "start": 0,
+      "stop": 400000,
+      "metrics": {
+        "train/approx_kl": {
+          "n": 100,
+          "last": 0.022302452474832535,
+          "median": 0.01568835647776723,
+          "p10": 0.012471362203359603,
+          "p90": 0.019147807359695436,
+          "fraction_over_0p03": 0.0
+        },
+        "train/clip_fraction": {
+          "n": 100,
+          "last": 0.23922500014305115,
+          "median": 0.17928750067949295,
+          "p10": 0.1495649978518486,
+          "p90": 0.2156124994158745
+        },
+        "train/std": {
+          "n": 100,
+          "last": 0.35163068771362305,
+          "median": 0.3699096292257309,
+          "p10": 0.3602963387966156,
+          "p90": 0.37251289188861847
+        },
+        "train/explained_variance": {
+          "n": 100,
+          "last": -0.19071292877197266,
+          "median": 0.3756575882434845,
+          "p10": 0.05889213681221008,
+          "p90": 0.6392227053642274,
+          "fraction_negative": 0.09
+        },
+        "train/value_loss": {
+          "n": 100,
+          "last": 0.052325211465358734,
+          "median": 1.3778647184371948,
+          "p10": 0.17404988557100295,
+          "p90": 3.7068106174468993
+        },
+        "train/policy_gradient_loss": {
+          "n": 100,
+          "last": -0.027429984882473946,
+          "median": -0.014069119933992624,
+          "p10": -0.026369944959878922,
+          "p90": -0.010442395228892561
+        },
+        "rollout/ep_rew_mean": {
+          "n": 100,
+          "last": -2159.086181640625,
+          "median": -6158.26220703125,
+          "p10": -8380.798046875,
+          "p90": -4717.35869140625
+        },
+        "benchmark/episode_cost_completed": {
+          "n": 100,
+          "last": 0.0033444655127823353,
+          "median": 0.005404218100011349,
+          "p10": 0.003768201102502644,
+          "p90": 0.00795347969979048
+        },
+        "safety/failure_rate": {
+          "n": 100,
+          "last": 0.0,
+          "median": 0.3636363744735718,
+          "p10": 0.10000000149011612,
+          "p90": 0.5833333134651184
+        },
+        "constraints/acceleration_count_per_transition": {
+          "n": 100,
+          "last": 0.012000000104308128,
+          "median": 0.005374999949708581,
+          "p10": 0.002749999985098839,
+          "p90": 0.009275000076740982
+        }
+      }
+    },
+    {
+      "start": 400000,
+      "stop": 700000,
+      "metrics": {
+        "train/approx_kl": {
+          "n": 75,
+          "last": 0.01933644339442253,
+          "median": 0.018993578851222992,
+          "p10": 0.016887316852807997,
+          "p90": 0.02225468121469021,
+          "fraction_over_0p03": 0.013333333333333334
+        },
+        "train/clip_fraction": {
+          "n": 75,
+          "last": 0.23127500712871552,
+          "median": 0.22235000133514404,
+          "p10": 0.19870500266551971,
+          "p90": 0.24683499932289124
+        },
+        "train/std": {
+          "n": 75,
+          "last": 0.3017088770866394,
+          "median": 0.32559213042259216,
+          "p10": 0.30362043976783754,
+          "p90": 0.3455453932285309
+        },
+        "train/explained_variance": {
+          "n": 75,
+          "last": -0.758384108543396,
+          "median": -1.7842247486114502,
+          "p10": -2.6212778091430664,
+          "p90": 0.16125228404998865,
+          "fraction_negative": 0.8533333333333334
+        },
+        "train/value_loss": {
+          "n": 75,
+          "last": 0.023935852572321892,
+          "median": 0.0055305021815001965,
+          "p10": 0.0028631577268242838,
+          "p90": 0.05447026267647756
+        },
+        "train/policy_gradient_loss": {
+          "n": 75,
+          "last": -0.02757127396762371,
+          "median": -0.029536036774516106,
+          "p10": -0.0318626619875431,
+          "p90": -0.02488019391894339
+        },
+        "rollout/ep_rew_mean": {
+          "n": 75,
+          "last": -1701.7796630859375,
+          "median": -475.80731201171875,
+          "p10": -1543.3359375,
+          "p90": -318.1076293945312
+        },
+        "benchmark/episode_cost_completed": {
+          "n": 75,
+          "last": 0.0006958582089282572,
+          "median": 0.0009768077870830894,
+          "p10": 0.000697875942569226,
+          "p90": 0.0017982930410653359
+        },
+        "safety/failure_rate": {
+          "n": 75,
+          "last": 0.0,
+          "median": 0.0,
+          "p10": 0.0,
+          "p90": 0.0
+        },
+        "constraints/acceleration_count_per_transition": {
+          "n": 75,
+          "last": 0.0032500000670552254,
+          "median": 0.0042500002309679985,
+          "p10": 0.0016000000294297935,
+          "p90": 0.007549999840557579
+        }
+      }
+    },
+    {
+      "start": 700000,
+      "stop": 900000,
+      "metrics": {
+        "train/approx_kl": {
+          "n": 50,
+          "last": 0.02500743977725506,
+          "median": 0.02414823230355978,
+          "p10": 0.021907102875411512,
+          "p90": 0.026839310117065907,
+          "fraction_over_0p03": 0.04
+        },
+        "train/clip_fraction": {
+          "n": 50,
+          "last": 0.2682749927043915,
+          "median": 0.2602749913930893,
+          "p10": 0.23768749535083772,
+          "p90": 0.27341499328613283
+        },
+        "train/std": {
+          "n": 50,
+          "last": 0.2716858685016632,
+          "median": 0.28505831956863403,
+          "p10": 0.27502991259098053,
+          "p90": 0.2979351758956909
+        },
+        "train/explained_variance": {
+          "n": 50,
+          "last": -1.290222406387329,
+          "median": -1.880078673362732,
+          "p10": -2.664806842803955,
+          "p90": -0.9321203708648682,
+          "fraction_negative": 1.0
+        },
+        "train/value_loss": {
+          "n": 50,
+          "last": 0.0016654558712616563,
+          "median": 0.0033994829282164574,
+          "p10": 0.0018054376938380302,
+          "p90": 0.00914796506986022
+        },
+        "train/policy_gradient_loss": {
+          "n": 50,
+          "last": -0.037989210337400436,
+          "median": -0.03217874467372894,
+          "p10": -0.0354404553771019,
+          "p90": -0.028792680986225606
+        },
+        "rollout/ep_rew_mean": {
+          "n": 50,
+          "last": -259.3592834472656,
+          "median": -294.5712127685547,
+          "p10": -477.7105072021484,
+          "p90": -258.50127563476565
+        },
+        "benchmark/episode_cost_completed": {
+          "n": 50,
+          "last": 0.0005550404312089086,
+          "median": 0.000661598751321435,
+          "p10": 0.000568229187047109,
+          "p90": 0.0007870789966545999
+        },
+        "safety/failure_rate": {
+          "n": 50,
+          "last": 0.0,
+          "median": 0.0,
+          "p10": 0.0,
+          "p90": 0.0
+        },
+        "constraints/acceleration_count_per_transition": {
+          "n": 50,
+          "last": 0.0020000000949949026,
+          "median": 0.0024999999441206455,
+          "p10": 0.0010000000474974513,
+          "p90": 0.004774999851360918
+        }
+      }
+    },
+    {
+      "start": 1004000,
+      "stop": 1204000,
+      "metrics": {
+        "train/approx_kl": {
+          "n": 50,
+          "last": 0.02972394973039627,
+          "median": 0.02785834949463606,
+          "p10": 0.024816616252064706,
+          "p90": 0.03155569955706596,
+          "fraction_over_0p03": 0.22
+        },
+        "train/clip_fraction": {
+          "n": 50,
+          "last": 0.1626666635274887,
+          "median": 0.26964423060417175,
+          "p10": 0.16169999688863754,
+          "p90": 0.2800928831100464
+        },
+        "train/std": {
+          "n": 50,
+          "last": 0.24190914630889893,
+          "median": 0.2497251257300377,
+          "p10": 0.24274895936250687,
+          "p90": 0.25681687891483307
+        },
+        "train/explained_variance": {
+          "n": 50,
+          "last": 0.17420649528503418,
+          "median": -0.3212774991989136,
+          "p10": -1.715939211845398,
+          "p90": 0.07017511725425725,
+          "fraction_negative": 0.72
+        },
+        "train/value_loss": {
+          "n": 50,
+          "last": 0.4133351445198059,
+          "median": 0.0013316510594449937,
+          "p10": 0.0009015567193273455,
+          "p90": 0.20158558934926987
+        },
+        "train/policy_gradient_loss": {
+          "n": 50,
+          "last": 0.00024045079771894962,
+          "median": -0.02775493822991848,
+          "p10": -0.03547545000910759,
+          "p90": 0.0005873148853424939
+        },
+        "rollout/ep_rew_mean": {
+          "n": 50,
+          "last": -375.0040283203125,
+          "median": -259.43605041503906,
+          "p10": -321.63055114746095,
+          "p90": -199.7544677734375
+        },
+        "benchmark/episode_cost_completed": {
+          "n": 50,
+          "last": 0.0006026672781445086,
+          "median": 0.0004945761465933174,
+          "p10": 0.0004264463030267507,
+          "p90": 0.0005496100406162441
+        },
+        "safety/failure_rate": {
+          "n": 50,
+          "last": 0.0,
+          "median": 0.0,
+          "p10": 0.0,
+          "p90": 0.10000000149011612
+        },
+        "constraints/acceleration_count_per_transition": {
+          "n": 50,
+          "last": 0.0032500000670552254,
+          "median": 0.0020000000949949026,
+          "p10": 0.0007250000082422048,
+          "p90": 0.004275000188499689
+        }
+      }
+    }
+  ]
+}

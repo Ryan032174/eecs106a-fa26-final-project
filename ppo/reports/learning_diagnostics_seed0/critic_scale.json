@@ -1,0 +1,47 @@
+{
+  "normalization": [
+    {
+      "step": 100000,
+      "discounted_return_std": 589.8008918298954,
+      "return_count": 100000.0001,
+      "obs_count": 100004.0001,
+      "obs_std_min": 0.04500246516563806,
+      "obs_std_max": 0.6329195998193724
+    },
+    {
+      "step": 400000,
+      "discounted_return_std": 500.0200920225755,
+      "return_count": 400000.0001,
+      "obs_count": 400004.0001,
+      "obs_std_min": 0.06053245485817129,
+      "obs_std_max": 0.6351657643556338
+    },
+    {
+      "step": 700000,
+      "discounted_return_std": 396.4393687109647,
+      "return_count": 700000.0001000001,
+      "obs_count": 700004.0001000001,
+      "obs_std_min": 0.04910362065297446,
+      "obs_std_max": 0.6413982803459716
+    },
+    {
+      "step": 1000000,
+      "discounted_return_std": 338.61978337707023,
+      "return_count": 1000000.0001000001,
+      "obs_count": 1000004.0001000001,
+      "obs_std_min": 0.04301479204844008,
+      "obs_std_max": 0.6494911122679384
+    },
+    {
+      "step": 1100000,
+      "discounted_return_std": 324.48014975184685,
+      "return_count": 1100000.0001,
+      "obs_count": 1100004.0001,
+      "obs_std_min": 0.04146699942837638,
+      "obs_std_max": 0.6514498219839893
+    }
+  ],
+  "recent_rollouts": 76,
+  "recent_kl_stops": 50,
+  "stopped_epoch_median": 6.5
+}

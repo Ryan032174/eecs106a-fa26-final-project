@@ -12,6 +12,29 @@ TRACKING_REWARD_PROFILE = "tracking-mm-v2"
 REWARD_INTERVAL_S = 0.02
 MAX_DECISION_COST = 30.0
 FAILURE_TERMINAL_COST = 100.0
+MULTISCALE_TRACKING_PROFILE = "shared-cost-multiscale-v1"
+
+
+def multiscale_tracking_reward(mean_stream_cost, duration_s, violation_count=0, failed=False):
+    """Optional circle-inspired reward using the shared position/pose stream cost.
+
+    Broad/fine kernels use 20 mm / 3 mm equivalent-error widths. The cost
+    already includes TCP position, pose orientation when requested, effort and
+    torque changes. No joint/velocity target bonus is added: the raw wrist IK
+    reference can be infeasible. This nonlinear learning reward is distinct
+    from the exact objective used for checkpoint selection and final scoring.
+    """
+    if not np.isfinite(duration_s) or duration_s < 0:
+        raise ValueError("duration_s must be finite and nonnegative")
+    if not np.isfinite(violation_count) or not 0 <= violation_count <= 12:
+        raise ValueError("violation_count must be between zero and twelve")
+    if failed:
+        return -5.0
+    if not np.isfinite(mean_stream_cost) or mean_stream_cost < 0:
+        raise ValueError("mean stream cost must be finite and nonnegative")
+    tracking = (np.exp(-mean_stream_cost / 0.02**2)
+                + 0.5 * np.exp(-mean_stream_cost / 0.003**2))
+    return float(tracking * np.exp(-0.1 * violation_count) * duration_s / REWARD_INTERVAL_S)
 
 
 def pure_tracking_reward(tcp, tcp_ref, q, q_ref, qd, qd_ref, action,

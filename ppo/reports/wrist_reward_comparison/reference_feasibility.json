@@ -1,0 +1,121 @@
+{
+  "task": "wrist",
+  "cost": "pose",
+  "ori_lever_m": 0.1,
+  "raw_joint_reference_bonus": false,
+  "samples": [
+    {
+      "speed": 0.25,
+      "duration_s": 10.0,
+      "peak_joint_velocity_rad_s": [
+        0.15986127512612747,
+        0.1563749474017273,
+        0.27250574794190907,
+        1.3261148244011478,
+        0.08221563836369183,
+        1.0685781028797106
+      ],
+      "velocity_limit_ratio": 0.42211545882176693,
+      "raw_joint_reference_infeasible": false
+    },
+    {
+      "speed": 0.4,
+      "duration_s": 7.0,
+      "peak_joint_velocity_rad_s": [
+        0.255777997136164,
+        0.2501994194403778,
+        0.4360082649852437,
+        2.1217823496016974,
+        0.1315449040968225,
+        1.709722754444921
+      ],
+      "velocity_limit_ratio": 0.6753842982084923,
+      "raw_joint_reference_infeasible": false
+    },
+    {
+      "speed": 0.5,
+      "duration_s": 6.0,
+      "peak_joint_velocity_rad_s": [
+        0.31972240359423587,
+        0.31274933691938234,
+        0.5450091221140818,
+        2.652225438522393,
+        0.16443102031317436,
+        2.1371500758863484
+      ],
+      "velocity_limit_ratio": 0.8442295774698173,
+      "raw_joint_reference_infeasible": false
+    },
+    {
+      "speed": 0.55,
+      "duration_s": 5.636,
+      "peak_joint_velocity_rad_s": [
+        0.35169466513174097,
+        0.34402408151035235,
+        0.599510864686903,
+        2.9174469164323646,
+        0.18087414649255174,
+        2.350866892695984
+      ],
+      "velocity_limit_ratio": 0.9286521959168371,
+      "raw_joint_reference_infeasible": false
+    },
+    {
+      "speed": 0.7,
+      "duration_s": 4.857,
+      "peak_joint_velocity_rad_s": [
+        0.44761117332114964,
+        0.4378475427144757,
+        0.7630113949771422,
+        3.713105512027859,
+        0.23020307392733474,
+        2.992007295679283
+      ],
+      "velocity_limit_ratio": 1.1819181929219935,
+      "raw_joint_reference_infeasible": true
+    },
+    {
+      "speed": 0.75,
+      "duration_s": 4.667,
+      "peak_joint_velocity_rad_s": [
+        0.47958313812002107,
+        0.46912182436242844,
+        0.8175105662255877,
+        3.978316995746356,
+        0.24664601552672194,
+        3.205717371626769
+      ],
+      "velocity_limit_ratio": 1.2663376301190628,
+      "raw_joint_reference_infeasible": true
+    },
+    {
+      "speed": 0.85,
+      "duration_s": 4.353,
+      "peak_joint_velocity_rad_s": [
+        0.5435276665781696,
+        0.5316713191317879,
+        0.9265114366825422,
+        4.508763940485605,
+        0.279531849420242,
+        3.6331468302167784
+      ],
+      "velocity_limit_ratio": 1.4351841367255525,
+      "raw_joint_reference_infeasible": true
+    },
+    {
+      "speed": 1.0,
+      "duration_s": 4.0,
+      "peak_joint_velocity_rad_s": [
+        0.6394436860941433,
+        0.6254942248936635,
+        1.0900082692892887,
+        5.3043950280474705,
+        0.32885976413764284,
+        4.274275378184228
+      ],
+      "velocity_limit_ratio": 1.6884413776516556,
+      "raw_joint_reference_infeasible": true
+    }
+  ],
+  "note": "The original reference and limits are unchanged. Both rewards face the same infeasibility."
+}
