@@ -23,7 +23,8 @@ def parse_args(argv=None):
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--task", choices=("circle", "figure8", "wrist"), default="figure8")
     parser.add_argument("--cost", choices=("position", "pose"), default="position")
-    parser.add_argument("--reward", choices=("shaped", "exact"), default="shaped")
+    parser.add_argument("--reward", choices=("shaped", "exact", "tracking"), default="shaped",
+                        help="training reward, as in train_ppo.py; selection and scoring stay on the exact objective")
     parser.add_argument("--models-dir", type=Path, default=ROOT / "sac/models/frozen")
     parser.add_argument("--logs-dir", type=Path, default=ROOT / "sac/logs")
     parser.add_argument("--buffer-size", type=int, default=300_000)
@@ -74,7 +75,7 @@ def experiment_config(args):
                   tensorboard_dir=str(args.logs_dir / "tensorboard" / f"{args.task}_{args.cost}_seed{args.seed}"),
                   sac=dict(learning_rate=args.learning_rate, buffer_size=args.buffer_size,
                            learning_starts=args.learning_starts, batch_size=args.batch_size,
-                           gamma=.98 if args.reward == "shaped" else 1.0,
+                           gamma=.98 if args.reward in ("shaped", "tracking") else 1.0,
                            tau=.005, train_freq=1, gradient_steps=args.gradient_steps,
                            ent_coef="auto_0.01", target_entropy="auto", target_update_interval=1,
                            policy_kwargs=dict(net_arch=dict(pi=[128, 128], qf=[128, 128]),
