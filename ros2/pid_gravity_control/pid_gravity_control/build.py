@@ -14,6 +14,13 @@ import numpy as np
 POLICY_NAMES = ("PPO", "PPO residual")
 
 
+def _has_tuned_entry(gains_file: str, name: str, seed: int) -> bool:
+    if not gains_file or not Path(gains_file).expanduser().is_file():
+        return False
+    runs = json.loads(Path(gains_file).expanduser().read_text()).get("controllers", {}).get(name, [])
+    return any(r.get("seed") == seed for r in runs)
+
+
 def make_controller(name: str, gains_file: str, seed: int, pid_params: dict, rate_hz: float, log,
                     policy_file: str = ""):
     """PPO / PPO residual from an exported .npz (policy_file, NumPy only), any velocity controller
@@ -34,8 +41,13 @@ def make_controller(name: str, gains_file: str, seed: int, pid_params: dict, rat
                  + ")")
         return ctrl
 
-    from ur7e_bench.controllers.factory import NAMES as FACTORY_NAMES
-    if name in FACTORY_NAMES and name not in ("PID+g", "VelPID+FF", "MPC", "NMPC"):
+    from ur7e_bench.controllers.factory import LIMITED, NAMES as FACTORY_NAMES
+    # PID+g / VelPID+FF with tuned gains go through the factory too, so they get the shared
+    # ServoLimiter exactly as in the simulation benchmark. Without a tuned entry, PID+g falls
+    # back to the original path with gains from ROS parameters. Plain MPC / NMPC keep the
+    # original path (same classes; their rate is only checked, not overridden).
+    if name in FACTORY_NAMES and (name not in ("PID+g", "VelPID+FF", "MPC", "NMPC")
+                                  or (name in LIMITED and _has_tuned_entry(gains_file, name, seed))):
         import inspect
         from ur7e_bench.controllers.factory import CLASSES, make_controller as factory_make
         if not gains_file or not Path(gains_file).expanduser().is_file():
