@@ -108,6 +108,47 @@ def _ctc_params(tr):
                 i_limit=tr.suggest_float("i_limit", 1e-3, 10.0, log=True))
 
 
+
+def _modelff_v2_shared(tr):
+    """Stage 1 of ModelFF v2 tuning: shared gains + anti-windup + observer feedforward."""
+    kp = tr.suggest_float("kp", 15.0, 250.0, log=True)
+    ki = tr.suggest_float("ki", 1.0, 5e3, log=True)
+    kd = tr.suggest_float("kd", 0.0, 3.5)
+    return {
+        **{f"kp{j + 1}": kp for j in range(6)},
+        **{f"ki{j + 1}": ki for j in range(6)},
+        **{f"kd{j + 1}": kd for j in range(6)},
+        "i_limit": tr.suggest_float("i_limit", 0.05, 2.0, log=True),
+        "kd_alpha": tr.suggest_float("kd_alpha", 0.15, 1.0),
+        "dist_ff": tr.suggest_float("dist_ff", 0.0, 1.15),
+        "anti_windup": True,
+        "ki_in_vel_units": True,
+    }
+
+
+def _modelff_v2_params(tr):
+    """Stage 2 of ModelFF v2 tuning: base (1..3) vs wrist (4..6) gains (9-D search)."""
+    kp_base = tr.suggest_float("kp_base", 15.0, 250.0, log=True)
+    kp_wrist = tr.suggest_float("kp_wrist", 15.0, 250.0, log=True)
+    ki_base = tr.suggest_float("ki_base", 1.0, 5e3, log=True)
+    ki_wrist = tr.suggest_float("ki_wrist", 1.0, 5e3, log=True)
+    kd_base = tr.suggest_float("kd_base", 0.0, 3.5)
+    kd_wrist = tr.suggest_float("kd_wrist", 0.0, 3.5)
+    return {
+        **{f"kp{j + 1}": kp_base for j in range(3)},
+        **{f"kp{j + 4}": kp_wrist for j in range(3)},
+        **{f"ki{j + 1}": ki_base for j in range(3)},
+        **{f"ki{j + 4}": ki_wrist for j in range(3)},
+        **{f"kd{j + 1}": kd_base for j in range(3)},
+        **{f"kd{j + 4}": kd_wrist for j in range(3)},
+        "i_limit": tr.suggest_float("i_limit", 0.05, 2.0, log=True),
+        "kd_alpha": tr.suggest_float("kd_alpha", 0.15, 1.0),
+        "dist_ff": tr.suggest_float("dist_ff", 0.0, 1.15),
+        "anti_windup": True,
+        "ki_in_vel_units": True,
+    }
+
+
 def _modelff_params(tr):
     """Velocity PID+ModelFF (model_ff.py): VelPID+FF's ranges plus derivative gain and
     integral clamp; the servo model in the feedforward is the nominal one (not tuned)."""
@@ -202,10 +243,17 @@ def main():
                     help="position (default) or pose (adds orientation error, 0.1 m lever)")
     ap.add_argument("--constraint-penalty", type=float, default=DEFAULT_CONSTRAINT_PENALTY,
                     help="MPC-constraint penalty weight; must match PPO training (default: the shared value)")
+    ap.add_argument("--modelff-v2", action="store_true", help="tune per-joint anti-windup + observer-FF ModelFF")
+    ap.add_argument("--rate-hz", type=float, default=None, help="override controller decision rate (Hz) during tuning")
     ap.add_argument("--out")
     args = ap.parse_args()
 
-    spaces = SPACES[args.mode]
+    spaces = dict(SPACES[args.mode])
+    if args.mode == "velocity" and args.modelff_v2:
+        spaces["PID+ModelFF"] = _modelff_v2_params
+        spaces["PID+ModelFF" + FEASIBLE] = _modelff_v2_params
+        WARM_START["PID+ModelFF"] = _modelff_v2_shared
+        WARM_START["PID+ModelFF" + FEASIBLE] = _modelff_v2_shared
     if args.only:
         unknown = set(args.only) - set(spaces)
         if unknown:
@@ -261,6 +309,10 @@ def main():
             t0, steps = time.time(), 0
 
             extra = {"plan_w_ori": max(lever ** 2, 1e-4)} if name.endswith(FEASIBLE) else {}
+            if args.modelff_v2 and name.startswith("PID+ModelFF"):
+                extra.update({"anti_windup": True, "ki_in_vel_units": True})
+            if args.rate_hz is not None:
+                extra["rate_hz"] = float(args.rate_hz)
 
             def build(trial):
                 return make_controller(name, {**make(trial), **extra}, mode=args.mode)
@@ -299,7 +351,15 @@ def main():
                 stage1 = run_study(WARM_START[name])
                 curve += [t.value for t in stage1.trials]
                 b = stage1.best_params
-                start = {**{f"kp{j + 1}": b["kp"] for j in range(6)}, **{f"ki{j + 1}": b["ki"] for j in range(6)}}
+                if args.modelff_v2 and name.startswith("PID+ModelFF"):
+                    start = {
+                        "kp_base": b["kp"], "kp_wrist": b["kp"],
+                        "ki_base": b["ki"], "ki_wrist": b["ki"],
+                        "kd_base": b["kd"], "kd_wrist": b["kd"],
+                        "i_limit": b["i_limit"], "kd_alpha": b["kd_alpha"], "dist_ff": b["dist_ff"],
+                    }
+                else:
+                    start = {**{f"kp{j + 1}": b["kp"] for j in range(6)}, **{f"ki{j + 1}": b["ki"] for j in range(6)}}
                 study = run_study(make, enqueue=start)
             else:
                 study = run_study(make)

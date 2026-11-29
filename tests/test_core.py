@@ -990,3 +990,28 @@ def test_numpy_policy_matches_mlp_and_hardware_rehearsal_runs(tmp_path):
     from hw_rehearse import rehearse
     r = rehearse("PID+g", gains_file="", task="figure8", speed=0.25, rate_hz=100.0, quiet=True)
     assert not r["aborted"] and r["ee_rmse_mm"] < 5.0 and r["max_cmd"] <= 1.0 + 1e-9
+
+
+def test_model_feedforward_v2_anti_windup_and_observer_ff():
+    """Opt-in VelocityModelFF v2 options (velocity-unit integral clamp, conditional
+    anti-windup, derivative EMA filter, and observer feedforward) survive an unmodeled
+    +2 kg payload at 0.25x speed without changing default behavior."""
+    from ur7e_bench.controllers.factory import make_controller
+    from ur7e_bench.model import PlantParams
+    ref = figure_eight(speed=0.25)
+    plant = PlantParams(extra_payload_kg=2.0)
+    ctrl = make_controller(
+        "PID+ModelFF (feasible ref)",
+        dict(
+            kp_base=29.0, kp_wrist=29.0,
+            ki_base=76.0, ki_wrist=76.0,
+            kd_base=1.1, kd_wrist=1.1,
+            i_limit=0.15, kd_alpha=0.5, dist_ff=1.0,
+            anti_windup=True, ki_in_vel_units=True,
+            rate_hz=100.0, plan_w_ori=1e-4,
+        ),
+    )
+    r = UREnv(plant=plant, mode="velocity", seed=0).run(ctrl, ref)
+    assert not r.failed
+    assert not r.constraint_speed.any() and not r.constraint_acceleration.any()
+    assert tracking_metrics(r)["ee_rmse_mm"] < 0.5
