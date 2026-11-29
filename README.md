@@ -255,7 +255,7 @@ the mean over held-out plants, **L2 RMSE of the tool position** (mm) and RMS ori
 | VelPID+FF (feasible ref) | 0.73 | 4.40 mm |
 | PID-type, raw reference | 0.39-0.72 | FAIL |
 | PPO residual on PID+ModelFF (feasible ref) | 0.52 | 2.66 mm |
-| PPO, tracking reward (Nov 29, 1M steps) | 1.38 (+2 kg: 3.19, no failure) | breaks the speed/acceleration limits on all 3 seeds (about 23-25 violations per validation set) |
+| PPO, tracking reward (Nov 29, 1M steps) | 1.38 (+2 kg: 3.19, no failure) | FAIL (5.1-7.5 mm, 3.7-4.7 deg below full speed); breaks the speed/acceleration limits on all 3 seeds; +2 kg: FAIL at 3 of 4 speeds |
 | PPO, shaped reward | 6.58 (+2 kg: FAIL) | FAIL (27.5 mm at 0.25x) |
 | PPO, shaped reward, 10M steps (1 seed, Nov 28) | | 17.4 mm, 7.9 deg, no failure but limit violations; +2 kg: FAIL at 3 of 4 speeds |
 
@@ -272,7 +272,7 @@ the mean over held-out plants, **L2 RMSE of the tool position** (mm) and RMS ori
 
 * **Properly applied model-based control wins.** On the hard task the best controllers are
   MPC on a feasible plan and NMPC (tied). The best plain PPO (tracking reward) is about 6x
-  behind MPC on the figure-8 (1.38 vs 0.21 mm) and breaks the limits on the wrist task.
+  behind MPC on the figure-8 (1.38 vs 0.21 mm) and fails the wrist task at full speed.
   NMPC's earlier lead came from the infeasible reference the joint-space controllers were
   given, not from the controller.
 * **Residual RL is a complement, not a replacement.** A PPO correction on top of PID+ModelFF
@@ -285,7 +285,8 @@ the mean over held-out plants, **L2 RMSE of the tool position** (mm) and RMS ori
   (13.3 mm). Marcos's tracking reward (`--reward tracking`: bonuses for joint, tool-position
   and joint-velocity tracking) took the figure-8 from 6.58 to 1.38 mm at 1.0x in 1M steps,
   3 seeds, with no failures, no limit violations and no failure with +2 kg. On the wrist task
-  the same reward breaks the speed/acceleration limits on every seed: it only scales the
+  the same reward breaks the speed/acceleration limits on every seed and fails at full speed
+  (5.1-7.5 mm below it; FAIL at 3 of 4 speeds with +2 kg): it only scales the
   reward down by ~10 % per violation and pulls toward the raw IK reference, which is
   infeasible there. A reward that works on one task did not transfer; the model-based
   controllers used the same setup on both.
