@@ -84,3 +84,36 @@ def test_failure_padding_charges_the_maximum_missing_cost_and_terminal_cost():
 def test_invalid_timing_and_constraint_counts_are_rejected(kwargs):
     with pytest.raises(ValueError):
         reward(**kwargs)
+
+
+def test_rl_env_tracking_mode_trains_on_the_tracking_reward_and_still_reports_the_exact_objective():
+    from ur7e_bench.rl_env import URTrackingEnv
+    with pytest.raises(ValueError):
+        URTrackingEnv(reward_mode="tracking", residual_base="PID+g")
+    env = URTrackingEnv(seed=3, reward_mode="tracking")
+    exact = URTrackingEnv(seed=3, reward_mode="exact")
+    env.reset(options={"speed": 0.5})
+    exact.reset(options={"speed": 0.5})
+    rewards, total_exact = [], 0.0
+    while True:
+        a = np.zeros(6, dtype=np.float32)
+        _, r, done, _, info = env.step(a)
+        _, re, done_e, _, info_e = exact.step(a)
+        rewards.append(r)
+        total_exact += re
+        assert done == done_e
+        if done:
+            break
+    # Starts on the reference (near the 2.75 maximum); zero feedback then drifts, and the
+    # reward falls with the tracking error but stays positive and bounded.
+    assert all(np.isfinite(rewards)) and 0 < min(rewards) and max(rewards) <= 2.75 + 1e-9
+    assert rewards[0] > 2.7 and np.mean(rewards[-10:]) < rewards[0]
+    # Same rollout, same benchmark bookkeeping: the exact objective is unchanged by the reward mode.
+    assert info["ppo_episode_cost"] == pytest.approx(info_e["ppo_episode_cost"])
+    assert total_exact == pytest.approx(-info_e["ppo_episode_cost"])
+
+
+def test_train_ppo_accepts_the_tracking_reward():
+    from ppo.train import parse_args
+    args = parse_args(["--reward", "tracking"])
+    assert args.reward == "tracking"

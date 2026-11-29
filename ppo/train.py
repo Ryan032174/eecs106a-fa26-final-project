@@ -61,9 +61,9 @@ def parse_args(argv=None):
     ap.add_argument("--tensorboard-dir", type=pathlib.Path,
                     help="event root (default: out-dir/tensorboard), one subdirectory per seed")
     ap.add_argument("--overwrite", action="store_true")
-    ap.add_argument("--reward", choices=("shaped", "exact"), default="shaped",
-                    help="training reward: 'shaped' (learnable scale, default) or 'exact' (raw shared "
-                         "objective); checkpoints are selected on the exact objective either way")
+    ap.add_argument("--reward", choices=("shaped", "exact", "tracking"), default="shaped",
+                    help="training reward: 'shaped' (learnable scale, default), 'exact' (raw shared "
+                         "objective) or 'tracking' (tracking_reward.pure_tracking_reward); checkpoints are selected on the exact objective either way")
     ap.add_argument("--constraint-penalty", type=float, default=DEFAULT_CONSTRAINT_PENALTY,
                     help="negative reward per violating joint/constraint per 20 ms (0 disables)")
     ap.add_argument("--interface", choices=("v1", "v2"), default="v1",
@@ -180,7 +180,7 @@ def experiment_config(args, seed):
     paths = [p for p in paths if not p.name.startswith("_generated")]
     ppo = dict(n_steps=args.rollout_steps, batch_size=args.batch_size, learning_rate=3e-4,
                # shaped: 0.98 per 20 ms decision (~1 s horizon); v2 decides every 10 ms -> 0.99
-               gamma=(0.98 if spec["rate_hz"] <= 50 else 0.99) if args.reward == "shaped" else 1.0, gae_lambda=0.95, ent_coef=0.0,
+               gamma=(0.98 if spec["rate_hz"] <= 50 else 0.99) if args.reward in ("shaped", "tracking") else 1.0, gae_lambda=0.95, ent_coef=0.0,
                clip_range=0.2, target_kl=0.02,
                n_epochs=10, vf_coef=0.5, max_grad_norm=0.5, normalize_advantage=True,
                policy_kwargs=dict(net_arch=dict(pi=[256, 256], vf=[256, 256]), log_std_init=-1.0))
@@ -208,7 +208,7 @@ def experiment_config(args, seed):
         command_hold="full command including feedforward", sensor_noise_std=MEASURED_JOINT_NOISE_STD,
         weights=dict(w_tau=W_TAU, w_dtau=W_DTAU, ori_lever_m=0.1 if args.cost == "pose" else 0.0),
         reward_scale=REWARD_SCALE, reward_mode=args.reward, norm_obs=True,
-        norm_reward=args.reward == "shaped", clip_obs=10.0, clip_reward=100.0,
+        norm_reward=args.reward in ("shaped", "tracking"), clip_obs=10.0, clip_reward=100.0,
         termination="natural completion and failure are terminal; truncated=False",
         failure_policy=dict(joint_error_rad=UNSAFE_JOINT_ERR, max_stream_cost=MAX_STREAM_COST,
                             failure_cost=FAILURE_COST, benchmark_failure_cost="infinity"),

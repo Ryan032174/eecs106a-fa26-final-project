@@ -27,6 +27,8 @@ from .policy_interface import (ACTION_SCALE, CONTROL_HZ, PREVIEW_H, build_obs, c
 from .randomization import TRAIN_SPEEDS, sample_plant, sample_speed
 from .references import TASKS
 
+from .tracking_reward import pure_tracking_reward
+
 REWARD_SCALE = PPO_REWARD_SCALE
 
 
@@ -77,8 +79,10 @@ class URTrackingEnv(gym.Env):
         self.task, self.cost = task, cost
         self.ori_lever_m = 0.1 if cost == "pose" else 0.0
         self.reward_scale = reward_scale
-        if reward_mode not in ("shaped", "exact"):
-            raise ValueError("reward_mode must be 'shaped' or 'exact'")
+        if reward_mode not in ("shaped", "exact", "tracking"):
+            raise ValueError("reward_mode must be 'shaped', 'exact' or 'tracking'")
+        if reward_mode == "tracking" and residual_base is not None:
+            raise ValueError("reward_mode='tracking' is the direct-PPO tracking reward; not for residual RL")
         self.reward_mode = reward_mode
         self.constraint_penalty_weight = constraint_penalty_weight
         self.interface = interface
@@ -179,6 +183,22 @@ class URTrackingEnv(gym.Env):
             reward -= SHAPED_STEP_FLOOR * (remaining + 1)
         return float(reward)
 
+    def tracking_reward(self, action, previous_action, count: int, violations: int, failed: bool) -> float:
+        """Training reward in "tracking" mode: tracking_reward.pure_tracking_reward (Marcos's
+        circle-task reward: bonuses for joint, TCP-position and joint-velocity tracking,
+        damped by action size/change and constraint violations; failure -5). It is evaluated
+        on the true simulator state at the end of the decision window. Like "shaped", it is
+        training-only: checkpoints are selected, and policies scored, on the exact shared
+        objective (metrics.ppo_episode_cost)."""
+        if failed:
+            return pure_tracking_reward(None, None, None, None, None, None, None, None, 0.0, failed=True)
+        d = self.sim.data
+        t = self._last_obs.t
+        q_ref, qd_ref, _ = self.ref.at(t)
+        return pure_tracking_reward(d.site_xpos[self.sim._tcp], self.ref.p[self.ref.index(t)],
+                                    d.qpos, q_ref, d.qvel, qd_ref, action, previous_action,
+                                    count / STREAM_HZ, violation_count=min(int(violations), 12))
+
     def _residual_window(self, a):
         """One 20 ms decision window in residual mode: the base controller runs at its own rate
         (same scheduling as UREnv.run), the held residual is added, the shared limiter applies."""
@@ -237,6 +257,7 @@ class URTrackingEnv(gym.Env):
                 if failure_reason:
                     break
         self.cost_sum += interval_cost
+        previous_action = self.prev_action
         self.prev_action = np.nan_to_num(a, nan=0.0, posinf=0.0, neginf=0.0)
         self.k += 1
         failed = bool(failure_reason)
@@ -255,6 +276,8 @@ class URTrackingEnv(gym.Env):
                            if failed else 0.0)
         if self.reward_mode == "exact":
             reward = -self.reward_scale * step_objective - penalty - failure_penalty
+        elif self.reward_mode == "tracking":
+            reward = self.tracking_reward(self.prev_action, previous_action, count, violations, failed)
         else:
             reward = self.shaped_reward(interval_cost / count if count else 0.0, violations, failed)
         info = {"cost": interval_cost / count if count else 0.0,
