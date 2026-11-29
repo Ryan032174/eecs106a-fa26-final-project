@@ -15,9 +15,9 @@ make up for the slider; don't touch the pendant beyond reading it.
 
 | | Setting | Why |
 |---|---|---|
-| Task | `figure8` at 0.25x (peak 0.51 rad/s), then 0.4x (0.82 rad/s) if clean | under the node's 1 rad/s cap; inside the PPO training speeds (0.25-1.0x) |
+| Task | `figure8` at 0.25x (peak 0.51 rad/s), then 0.4x (0.82 rad/s) if clean; 0.4x needs `-p a_max:=6.0` (the node's default 3 rad/s^2 command-rate limit makes every controller abort; lab sweep Nov 29), only with the TA's OK | under the node's 1 rad/s cap; inside the PPO training speeds (0.25-1.0x) |
 | Loop rate | `rate_hz:=100.0` for **every** controller | same interface for all (fairness); PPO decides at 50 Hz, so the loop must be a multiple of 50 |
-| Controllers | PID+g, MPC (feasible ref), PID+ModelFF (feasible ref), PPO, PPO residual | Maria's baseline, best model-based, Mihir's, both RL variants |
+| Controllers | PID+g, MPC (feasible ref), PID+ModelFF (feasible ref), PPO residual; PPO only if its rehearsal passes the 0.15 rad joint guard (the shaped-reward PPO does not: 5.5 deg tilt, Nov 29) | Maria's baseline, best model-based, Mihir's, both RL variants |
 | Repeats | 2 per controller per speed | shows run-to-run spread |
 
 ## Step 0: on the laptop, before the lab
@@ -67,6 +67,12 @@ Write down the speed-slider value.
 
 ## Visit 2: TA office hours, partner on the E-stop
 
+0. Start pose: the arm rests at the lab tuck pose, far from the figure-8 start (HOME_Q);
+   the node refuses live runs unless the arm is within 0.3 rad of the start. Show the TA
+   the staged move (tuck -> arm up -> wrists -> forearm down, base kept at 4.725 =
+   HOME_Q + 2*pi) and do it with the TA present. The node subtracts the base's whole turn
+   from its readings, so every controller (PPO included) sees the simulator's angles and the
+   base never unwinds. Reverse the staged move to return to tuck at the end.
 1. Servo step tests at 20 % slider (`scripts/hw_step_test.py`, see its docstring),
    then the same at 40 %: tells us whether the slider scales velocity commands.
 2. Live runs, slowest and simplest first; stop at the first surprise:

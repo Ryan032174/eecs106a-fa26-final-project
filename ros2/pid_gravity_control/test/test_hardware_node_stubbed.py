@@ -110,7 +110,7 @@ class _Ref:
         return self.q[i], self.qd[i], self.qdd[i]
 
 
-def _run(tmp_path, monkeypatch, **params):
+def _run(tmp_path, monkeypatch, q_start=None, **params):
     _install_stubs()
     sys.modules.pop("pid_gravity_control.hardware_node", None)
     import pid_gravity_control.hardware_node as hn
@@ -123,8 +123,12 @@ def _run(tmp_path, monkeypatch, **params):
     monkeypatch.setattr(hn, "switch_controllers", lambda a, d, log: switches.append((d, a)) or True)
     node = hn.HardwareNode()
     monkeypatch.setattr(node, "build_reference", lambda: _Ref())
-    plant = {"q": HOME_Q.copy(), "qd": np.zeros(6), "buf": [np.zeros(6)] * 4}
-    monkeypatch.setattr(node, "move_to", lambda q_goal, **k: plant.__setitem__("q", np.asarray(q_goal).copy()))
+    plant = {"q": HOME_Q.copy() if q_start is None else np.asarray(q_start, float).copy(),
+             "qd": np.zeros(6), "buf": [np.zeros(6)] * 4}
+    moves = []
+    monkeypatch.setattr(node, "move_to", lambda q_goal, **k: moves.append(np.asarray(q_goal).copy())
+                        or plant.__setitem__("q", np.asarray(q_goal).copy()))
+    STATE["moves"] = moves
     stop = threading.Event()
 
     def robot():  # 1 kHz servo: 4 ms delay, 50 rad/s bandwidth (the env's placeholders)
@@ -164,3 +168,31 @@ def test_live_pid_gravity_run(tmp_path, monkeypatch):
 def test_dry_run_publishes_nothing(tmp_path, monkeypatch):
     node, switches, logs = _run(tmp_path, monkeypatch, dry_run=True)
     assert switches == [] and np.allclose(STATE["cmd"], 0) and len(logs) == 1
+
+
+def test_base_one_turn_off_runs_on_the_simulator_branch(tmp_path, monkeypatch):
+    # The lab tuck pose has the base at HOME_Q + 2*pi: the node must not unwind it, and the
+    # controller must see the simulator's angles (PPO observes absolute joint angles).
+    start = HOME_Q + np.array([2 * np.pi, 0.0, 0.0, 0.0, 0.0, 0.0]) + 0.01
+    node, switches, logs = _run(tmp_path, monkeypatch, q_start=start, dry_run=False)
+    lines = node.get_logger().lines
+    assert not any("ABORT" in line for line in lines), lines
+    assert len(STATE["moves"]) == 1
+    np.testing.assert_allclose(STATE["moves"][0], HOME_Q + [2 * np.pi, 0, 0, 0, 0, 0], atol=1e-9)
+    d = np.load(logs[0])
+    np.testing.assert_allclose(d["q_offset"], [2 * np.pi, 0, 0, 0, 0, 0])
+    assert np.max(np.abs(d["q"] - d["q_ref"])) < 0.02            # logged in the simulator's frame
+
+
+def test_live_run_refuses_a_start_far_from_the_reference(tmp_path, monkeypatch):
+    far = HOME_Q + np.array([2 * np.pi, -0.27, -3.0, 0.18, 3.15, -3.13])   # roughly the lab tuck pose
+    with pytest.raises(RuntimeError, match="staged move"):
+        _run(tmp_path, monkeypatch, q_start=far, dry_run=False)
+    assert STATE["moves"] == [] and np.allclose(STATE["cmd"], 0)
+
+
+def test_dry_run_from_far_still_logs(tmp_path, monkeypatch):
+    far = HOME_Q + np.array([2 * np.pi, -0.27, -3.0, 0.18, 3.15, -3.13])
+    node, switches, logs = _run(tmp_path, monkeypatch, q_start=far, dry_run=True)
+    assert switches == [] and STATE["moves"] == [] and len(logs) == 1
+    assert any("staged move" in line for line in node.get_logger().lines)

@@ -52,3 +52,30 @@ def test_pid_g_without_tuned_gains_keeps_the_ros_parameter_path():
     pid = dict(kp=10.0, ki=5.0, kd=0.0, i_limit=0.3, alpha=1.0)
     ctrl = node_make("PID+g", "", 0, pid, 100.0, _Log())
     assert not isinstance(ctrl, Limited)
+
+
+def test_branch_offsets_remove_whole_turns_only():
+    from pid_gravity_control.build import branch_offsets
+    home = np.array([-np.pi / 2, -np.pi / 2, np.pi / 2, -np.pi / 2, -np.pi / 2, 0.0])
+    off, dist = branch_offsets(home + [2 * np.pi, 0, 0, 0, 0, 0.05], home)
+    np.testing.assert_allclose(off, [2 * np.pi, 0, 0, 0, 0, 0])
+    assert dist == pytest.approx(0.05)
+    off, dist = branch_offsets(home + [0, 0, 0, 0, np.pi - 0.02, 0], home)   # half a turn is not a turn
+    assert not off.any() and dist == pytest.approx(np.pi - 0.02)
+
+
+@pytest.mark.parametrize("name", ["MPC", "NMPC"])
+def test_plain_mpc_is_blocked_on_the_node(name):
+    with pytest.raises(ValueError, match="feasible ref"):
+        node_make(name, str(GAINS), 0, {}, 100.0, _Log())
+
+
+def test_pid_g_rate_mismatch_is_reported():
+    msgs = []
+
+    class Log(_Log):
+        def warn(self, msg):
+            msgs.append(msg)
+
+    node_make("PID+g", str(GAINS), 0, {}, 100.0, Log())
+    assert any("tuned at 125 Hz" in m for m in msgs), msgs
