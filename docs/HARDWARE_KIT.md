@@ -67,6 +67,10 @@ Write down the speed-slider value.
 
 ## Visit 2: TA office hours, partner on the E-stop
 
+First, inside `distrobox enter ros2`: `bash ~/eecs106a-fa26-final-project/scripts/lab_preflight.sh`
+(pulls, rebuilds the node, checks the policy files, rehearses; moves nothing). If anything fails,
+dry runs only and post the output in the group.
+
 0. Start pose: the arm rests at the lab tuck pose, far from the figure-8 start (HOME_Q);
    the node refuses live runs unless the arm is within 0.3 rad of the start. Show the TA
    the staged move (tuck -> arm up -> wrists -> forearm down, base kept at 4.725 =

@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+# Lab preflight before any hardware session (run inside `distrobox enter ros2`):
+#   bash ~/eecs106a-fa26-final-project/scripts/lab_preflight.sh
+# Pulls integration, rebuilds the node (a plain colcon build copies the code, so a pull alone
+# does not update what `ros2 run` executes), checks the installed node is the current one,
+# checks the policy files, and rehearses the hardware shortlist. Moves nothing.
+# Workspace path: WS=~/ros_workspaces/project by default (override: WS=/path bash lab_preflight.sh).
+set -u
+REPO="${UR7E_BENCH_ROOT:-$HOME/eecs106a-fa26-final-project}"
+WS="${WS:-$HOME/ros_workspaces/project}"
+ok=(); bad=()
+check() { if [ "$1" = 0 ]; then ok+=("$2"); echo "  ok: $2"; else bad+=("$2"); echo "  FAILED: $2"; fi; }
+
+echo "== 1. update the repo ($REPO)"
+cd "$REPO" && git pull --ff-only; check $? "git pull"
+echo "  at: $(git log --oneline -1)"
+
+echo "== 2. rebuild the node ($WS)"
+( cd "$WS" && colcon build --packages-select pid_gravity_control ) ; check $? "colcon build"
+# shellcheck disable=SC1091
+source "$WS/install/setup.bash"
+python3 -c "import pid_gravity_control.build as b, sys; sys.exit(0 if hasattr(b, 'branch_offsets') else 1)"
+check $? "installed node is the current version (start-pose check, joint-turn offsets)"
+
+echo "== 3. policy files"
+for f in hardware/ppo_tracking_figure8_position_seed0.npz hardware/residual_figure8_position_seed0.npz; do
+  [ -f "$REPO/$f" ]; check $? "$f present"
+done
+
+echo "== 4. rehearsal of the shortlist (figure-8, 0.25x, node code path)"
+python3 scripts/hw_rehearse.py --all --speed 0.25 | tee /tmp/rehearse_preflight.txt
+n_ok=$(grep -c " ok:" /tmp/rehearse_preflight.txt)
+[ "$n_ok" -ge 4 ]; check $? "rehearsal: $n_ok of 5 controllers ok"
+
+echo
+echo "== summary: ${#ok[@]} ok, ${#bad[@]} failed"
+for b in "${bad[@]}"; do echo "  FAILED: $b"; done
+echo "Next, in every terminal that runs the node:  source $WS/install/setup.bash"
+if [ "${#bad[@]}" -gt 0 ]; then
+  echo "Something failed: dry runs only for now; post this output in the group."
+  exit 1
+fi
+echo "All good. With a TA present, follow docs/HARDWARE_KIT.md 'Visit 2'."
