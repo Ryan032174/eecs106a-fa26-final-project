@@ -3,32 +3,7 @@ import numpy as np
 import pytest
 
 from ur7e_bench.tracking_reward import (FAILURE_TERMINAL_COST, MAX_DECISION_COST,
-                                        tracking_reward, pure_tracking_reward, multiscale_tracking_reward)
-
-
-def test_shared_cost_tracking_reward_has_broad_and_fine_signal_and_bounded_failure():
-    reward = multiscale_tracking_reward
-    assert reward(0, .02) == pytest.approx(1.5)
-    assert 0 < reward(.02**2, .02) < reward(.003**2, .02) < reward(.001**2, .02) < 1.5
-    assert reward(.001**2, .02) - reward(.003**2, .02) > .2
-    assert reward(0, .004) == pytest.approx(.3)
-    assert 0 < reward(0, .02, violation_count=12) < reward(0, .02, violation_count=1) < 1.5
-    assert reward(np.nan, .02, failed=True) == -5
-    for cost in (-1, np.inf, np.nan):
-        with pytest.raises(ValueError):
-            reward(cost, .02)
-
-
-def test_tracking_pose_reward_retains_shared_orientation_cost():
-    from ur7e_bench.metrics import stream_cost
-    angle = .2
-    rotation = np.array([[np.cos(angle), -np.sin(angle), 0],
-                         [np.sin(angle), np.cos(angle), 0], [0, 0, 1]])
-    kwargs = dict(tcp_R=rotation, tcp_R_ref=np.eye(3))
-    position = stream_cost(np.zeros(3), np.zeros(3), np.zeros(6), ori_lever_m=0, **kwargs)
-    pose = stream_cost(np.zeros(3), np.zeros(3), np.zeros(6), ori_lever_m=.1, **kwargs)
-    assert position == 0 and pose > 0
-    assert multiscale_tracking_reward(pose, .02) < multiscale_tracking_reward(position, .02)
+                                        tracking_reward, pure_tracking_reward)
 
 
 def test_pure_ppo_reward_is_dense_bounded_and_rewards_tracking_moving_targets():
@@ -109,3 +84,36 @@ def test_failure_padding_charges_the_maximum_missing_cost_and_terminal_cost():
 def test_invalid_timing_and_constraint_counts_are_rejected(kwargs):
     with pytest.raises(ValueError):
         reward(**kwargs)
+
+
+def test_rl_env_tracking_mode_trains_on_the_tracking_reward_and_still_reports_the_exact_objective():
+    from ur7e_bench.rl_env import URTrackingEnv
+    with pytest.raises(ValueError):
+        URTrackingEnv(reward_mode="tracking", residual_base="PID+g")
+    env = URTrackingEnv(seed=3, reward_mode="tracking")
+    exact = URTrackingEnv(seed=3, reward_mode="exact")
+    env.reset(options={"speed": 0.5})
+    exact.reset(options={"speed": 0.5})
+    rewards, total_exact = [], 0.0
+    while True:
+        a = np.zeros(6, dtype=np.float32)
+        _, r, done, _, info = env.step(a)
+        _, re, done_e, _, info_e = exact.step(a)
+        rewards.append(r)
+        total_exact += re
+        assert done == done_e
+        if done:
+            break
+    # Starts on the reference (near the 2.75 maximum); zero feedback then drifts, and the
+    # reward falls with the tracking error but stays positive and bounded.
+    assert all(np.isfinite(rewards)) and 0 < min(rewards) and max(rewards) <= 2.75 + 1e-9
+    assert rewards[0] > 2.7 and np.mean(rewards[-10:]) < rewards[0]
+    # Same rollout, same benchmark bookkeeping: the exact objective is unchanged by the reward mode.
+    assert info["ppo_episode_cost"] == pytest.approx(info_e["ppo_episode_cost"])
+    assert total_exact == pytest.approx(-info_e["ppo_episode_cost"])
+
+
+def test_train_ppo_accepts_the_tracking_reward():
+    from ppo.train import parse_args
+    args = parse_args(["--reward", "tracking"])
+    assert args.reward == "tracking"

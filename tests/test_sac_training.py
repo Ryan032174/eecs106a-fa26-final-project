@@ -114,14 +114,15 @@ def test_sac_rejects_experimental_reward_in_frozen_evaluation(tmp_path):
 
 
 @pytest.mark.parametrize("task,cost,reward,gamma", [
-    ("figure8", "position", "shaped", .98), ("wrist", "pose", "exact", 1.0)])
+    ("figure8", "position", "shaped", .98), ("wrist", "pose", "exact", 1.0),
+    ("figure8", "position", "tracking", .98)])
 def test_sac_uses_shared_task_cost_reward_and_selection(task, cost, reward, gamma):
     pytest.importorskip("mujoco")
     from ur7e_bench.model import GRIPPER_MASS_KG
     config, _ = experiment_config(parse_args(["--task", task, "--cost", cost, "--reward", reward]))
     assert (config["task"], config["cost"], config["reward_mode"]) == (task, cost, reward)
     assert config["sac"]["gamma"] == gamma
-    assert config["norm_reward"] == (reward == "shaped")
+    assert config["norm_reward"] == (reward in ("shaped", "tracking"))
     assert GRIPPER_MASS_KG == 1.07
     assert config["constraint_penalty_weight"] == 1000
     assert "ppo_episode_cost" in config["selection"]

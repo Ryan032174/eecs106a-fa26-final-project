@@ -75,33 +75,6 @@ no retuning is needed to add SAC evaluation. `--ppo` and `--residual` remain
 available. Deterministic SAC policies are scored on the same held-out plants,
 noise streams, references, failure guards and metric functions.
 
-## Scheduled benchmark queue
-
-`benchmark.py` plans six runs: figure-eight/position and wrist/pose, seeds 0/1/2,
-3000000 transitions per seed (the budget in `scripts/reproduce.py`). Total:
-18000000 transitions. The queue is sequential, waits for the existing circle
-experiment to finish, and requires at least 4 GiB available WSL memory before
-starting a training process.
-
-```powershell
-.venv/Scripts/python.exe -B sac/benchmark.py plan
-& ./sac/schedule_benchmark.ps1
-.venv/Scripts/python.exe -B sac/benchmark.py status
-```
-
-Windows Task Scheduler runs the hidden WSL queue and starts it again at logon.
-`plan.json` and `status.json` are in `sac/logs/frozen_benchmark/`, with one log per
-training run. Completed runs are reused only if their budget, task, seed, and
-source hashes match the plan. An interrupted individual run is protected from
-overwrite and marked `needs_attention`; replay-buffer resume is not supported.
-
-After all six runs complete, the queue scores all seeds through the shared
-evaluator and writes raw CSVs, plots, and `COMPARISON.md` under
-`sac/reports/frozen/`. The comparison preserves the existing README headline
-values and adds SAC with the same mean-over-plants, median-over-seeds aggregation
-and failure rule. Source and gains hashes are checked before each run and before
-scoring. The original frozen result files are not overwritten.
-
 ## Earlier experimental models
 
 `sac/models/circle_seed0` contains the earlier `tracking-v3` experiment. It used
@@ -121,3 +94,43 @@ The audit pins and scores step 400000 through `scripts/evaluate_velocity.py` wit
 training on the shared protocol is required for a comparable SAC benchmark.
 
 SAC implementation reference: [Stable-Baselines3 SAC](https://stable-baselines3.readthedocs.io/en/master/modules/sac.html).
+
+## Sequential benchmark queue and machine budget
+
+`benchmark.py` plans figure-eight/position and wrist/pose for seeds 0/1/2,
+3,000,000 transitions each, matching the existing `PPO_STEPS` budget in
+`scripts/reproduce.py`. This is **6 sequential runs, 18 million transitions**,
+using the unchanged default shaped reward. At **5 hours per million**, budget
+about **90 hours**; at 7 hours per million, about **126 hours**, plus evaluation.
+These are estimates, not a throughput guarantee. A 1M single-seed pilot is a
+separate experiment and does not satisfy this full benchmark budget.
+
+Create the plan **on the intended training machine**. The plan records its host
+name and estimated runtime; the scheduler and runner reject another machine
+or a legacy plan without a host assignment. Windows and WSL host names are
+compared case-insensitively without the DNS suffix or underscores (for example,
+Windows `Marcos_GV` and WSL `MarcosGV` identify the same host). Review an existing plan
+before recreating it; completed models are protected from overwrite.
+
+```powershell
+python -B sac/benchmark.py plan
+python -B sac/benchmark.py status
+# Explicitly register/start on the machine where the plan was created:
+& ./sac/schedule_benchmark.ps1
+```
+
+The Windows task is `EECS106A-SAC-Frozen-Benchmark`, using local WSL Ubuntu.
+It is not a remote cluster or a lab workstation submission. `run_benchmark.sh`
+uses `SAC_PYTHON`, then the legacy `PPO_PYTHON` override, then
+`$HOME/.venvs/eecs106a-fa26-final-project/bin/python`. On a Linux training
+machine, create the plan there with that environment's Python and run
+`SAC_PYTHON=/path/to/python bash sac/run_benchmark.sh` directly.
+
+The queue needs at least 4 GiB available WSL memory before starting a run.
+Logs/plan/status go under `sac/logs/frozen_benchmark/`; checkpoints and paired
+normalization under `sac/models/frozen/<task>_<cost>_seed<seed>/`; and new reports
+under `sac/reports/frozen/`. Source/gain hashes, an exclusive queue lock and
+exact-budget completion checks prevent silent changes or duplicate runs.
+After all six runs, `scripts/evaluate_velocity.py` scores the same held-out/OOD
+plants, costs and constraints as PPO. Existing frozen result files are preserved.
+Merging these scripts does not create a task or launch training.

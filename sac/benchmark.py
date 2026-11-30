@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 import hashlib
 import json
 import math
+import socket
 from pathlib import Path
 import statistics
 import subprocess
@@ -47,6 +48,11 @@ def protocol_sources(root):
             for p in sorted(paths) if p.is_file() and not p.name.startswith("_generated")}
 
 
+def host_key(hostname):
+    # Windows permits underscores that WSL drops from its DNS hostname.
+    return hostname.split('.')[0].replace('_', '').lower()
+
+
 def make_plan(root=ROOT):
     steps = None
     for node in ast.parse((root / "scripts/reproduce.py").read_text(encoding="utf-8")).body:
@@ -61,13 +67,27 @@ def make_plan(root=ROOT):
                  seed=seed, steps=steps, envs=4)
             for seed in SEEDS for task, cost in CASES]
     head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root, text=True).strip()
+    total = sum(j["steps"] for j in jobs)
     return dict(created_at_utc=now(), git_commit=head, profile=PROFILE,
-                total_transitions=sum(j["steps"] for j in jobs), concurrency=1,
+                total_transitions=total, concurrency=1,
+                execution_host=host_key(socket.gethostname()),
+                runtime_estimate=dict(hours_at_5h_per_million=total / 1_000_000 * 5,
+                                      hours_at_7h_per_million=total / 1_000_000 * 7,
+                                      note='Planning estimate for 18M sequential transitions; validation adds time'),
                 minimum_available_gib=4.0, jobs=jobs, source_sha256=protocol_sources(root),
                 frozen_baseline_headline=headline,
                 baseline_gains_sha256={str(p.relative_to(root)).replace("\\", "/"): sha(p) for p in
                     (root / "results/tuned_gains_velocity_dr.json",
                      root / "results/tuned_gains_velocity_dr_wrist_pose.json")})
+
+
+def verify_execution_host(plan):
+    expected = plan.get('execution_host')
+    current = host_key(socket.gethostname())
+    if not expected:
+        raise RuntimeError('SAC plan has no machine assignment; review/recreate it on the intended training machine')
+    if expected != current:
+        raise RuntimeError(f'SAC plan belongs to a different machine ({expected}); this host is {current}')
 
 
 def verify_plan(plan, root=ROOT):
@@ -204,6 +224,7 @@ def evaluate(plan):
 
 
 def run_queue(plan):
+    verify_execution_host(plan)
     import fcntl
     QUEUE.mkdir(parents=True, exist_ok=True)
     with (QUEUE / "queue.lock").open("a") as lock:
@@ -275,7 +296,8 @@ def main():
             raise SystemExit("Plan already exists; inspect it instead of overwriting a scheduled experiment")
         plan = make_plan()
         write_json(path, plan)
-        print(json.dumps(dict(total_transitions=plan["total_transitions"], jobs=plan["jobs"]), indent=2))
+        print(json.dumps({key: plan[key] for key in
+                          ('execution_host', 'total_transitions', 'runtime_estimate', 'jobs')}, indent=2))
     elif args.action == "status":
         print((QUEUE / "status.json").read_text() if (QUEUE / "status.json").exists() else "Queue has not started")
     else:

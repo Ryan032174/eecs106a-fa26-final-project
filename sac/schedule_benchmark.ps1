@@ -4,6 +4,13 @@ $taskName = 'EECS106A-SAC-Frozen-Benchmark'
 $scriptPath = Join-Path $PSScriptRoot 'run_benchmark.ps1'
 $planPath = Join-Path $PSScriptRoot 'logs\frozen_benchmark\plan.json'
 if (-not (Test-Path -LiteralPath $planPath)) { throw 'Create and inspect sac/benchmark.py plan before scheduling.' }
+$plan = Get-Content -LiteralPath $planPath -Raw | ConvertFrom-Json
+$currentHost = [System.Net.Dns]::GetHostName().Split('.')[0].Replace('_', '').ToLowerInvariant()
+if (-not $plan.execution_host -or $plan.execution_host -ne $currentHost) {
+    throw "SAC plan must be created/reviewed on this machine ($currentHost); recorded host: $($plan.execution_host)."
+}
+Write-Host "SAC on $currentHost`: $($plan.jobs.Count) sequential runs, $($plan.total_transitions) transitions."
+Write-Host 'At 5-7 hours per million transitions, the full 18M budget takes roughly 90-126 hours plus evaluation.'
 $identity = [System.Security.Principal.WindowsIdentity]::GetCurrent().Name
 $powershellPath = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
 $arguments = '-NoProfile -WindowStyle Hidden -File "' + $scriptPath + '"'

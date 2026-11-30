@@ -15,26 +15,18 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 
-def prepare_rollout(results_dir, seed=0, speed=1.0, scenario="heldout", plant_index=0,
-                    task=None, cost=None):
+def prepare_rollout(results_dir, seed=0, speed=1.0, scenario="heldout", plant_index=0):
     import numpy as np
     import torch
-    from ur7e_bench.env import UREnv, MEASURED_JOINT_NOISE_STD
+    from ppo.experimental_controller import load_ppo
+    from ur7e_bench.env import UREnv
     from ur7e_bench.metrics import episode_cost, ppo_episode_cost, tracking_metrics
     from ur7e_bench.model import NOMINAL, PlantParams
     from ur7e_bench.randomization import sample_plant
     from ur7e_bench.references import TASKS
 
     torch.set_num_threads(1)
-    pair = json.loads((Path(results_dir) / f"ppo_seed{seed}_checkpoint.json").read_text())
-    saved = pair["config"]
-    task, cost = task or saved.get("task", "circle"), cost or saved.get("cost", "position")
-    experimental = saved.get("reward_profile") == "tracking-v3"
-    if experimental:
-        from ppo.experimental_controller import load_ppo
-    else:
-        from ur7e_bench.controllers.learned import load_ppo
-    policy = load_ppo(seed, results_dir, expected_task=task, expected_cost=cost)
+    policy = load_ppo(seed, results_dir, expected_task="circle", expected_cost="position")
     if scenario == "heldout":
         rng = np.random.default_rng(9999)
         plants = [sample_plant(rng) for _ in range(4)]
@@ -43,17 +35,14 @@ def prepare_rollout(results_dir, seed=0, speed=1.0, scenario="heldout", plant_in
         plant = PlantParams(extra_payload_kg=2.0)
     else:
         plant = NOMINAL
-    reference = TASKS[task](speed=speed)
-    noise = saved.get("sensor_noise_std", 1e-4) if experimental else MEASURED_JOINT_NOISE_STD
-    env = UREnv(plant=plant, mode="velocity", sensor_noise_std=noise, seed=plant_index)
-    lever = .1 if cost == "pose" else 0.
-    rollout = env.run(policy, reference, ori_lever_m=lever)
+    reference = TASKS["circle"](speed=speed)
+    env = UREnv(plant=plant, mode="velocity", sensor_noise_std=1e-4, seed=plant_index)
+    rollout = env.run(policy, reference)
+    pair = json.loads((Path(results_dir) / f"ppo_seed{seed}_checkpoint.json").read_text())
     report = dict(checkpoint_transitions=pair["timesteps"], policy_seed=seed, speed=speed,
-                  scenario=scenario, plant_index=plant_index, task=task, cost=cost,
-                  algorithm="PPO experimental" if experimental else "PPO",
-                  episode_cost=episode_cost(rollout, ori_lever_m=lever),
-                  ppo_episode_cost=ppo_episode_cost(rollout, policy.benchmark_config["constraint_penalty_weight"],
-                                                    ori_lever_m=lever),
+                  scenario=scenario, plant_index=plant_index, task="circle", cost="position",
+                  episode_cost=episode_cost(rollout),
+                  ppo_episode_cost=ppo_episode_cost(rollout, policy.benchmark_config["constraint_penalty_weight"]),
                   **tracking_metrics(rollout))
     return env, reference, rollout, report
 
@@ -97,14 +86,14 @@ def show_replay(env, reference, rollout, report, port=8766, algorithm="PPO"):
             visible = imgui.Begin(f"Trained {algorithm} replay")
             if visible:
                 imgui.TextUnformatted(f"Checkpoint: {report['checkpoint_transitions']:,} training steps")
-                imgui.TextUnformatted(f"{report.get('task', 'circle')} x{report['speed']:g}; {report['scenario']} plant {report['plant_index']}")
-                imgui.TextUnformatted(f"Cyan: target trajectory and target TCP. Red: measured {algorithm} TCP path.")
+                imgui.TextUnformatted(f"Circle x{report['speed']:g}; {report['scenario']} plant {report['plant_index']}")
+                imgui.TextUnformatted(f"Cyan: target circle and target TCP. Red: measured {algorithm} TCP path.")
                 imgui.TextUnformatted(f"Episode TCP RMSE: {report['ee_rmse_mm']:.2f} mm")
                 imgui.TextUnformatted(f"Failure: {report['failed']} {report['failure_reason']}")
                 imgui.TextUnformatted("Looping a recorded deterministic policy rollout at real time.")
             imgui.End()
 
-    config = viewer_protocol.ViewerConfig(title=f"Trained {algorithm} trajectory replay", gfx="web", http_port=port)
+    config = viewer_protocol.ViewerConfig(title=f"Trained {algorithm} circle replay", gfx="web", http_port=port)
     original_bind = web_server.bind_public_socket
 
     def target(endpoint):
@@ -151,7 +140,7 @@ def main():
                         tcp=rollout.tcp, tcp_ref=rollout.tcp_ref)
     print(json.dumps(report, indent=2), flush=True)
     if not args.export_only:
-        show_replay(env, ref, rollout, report, args.port, algorithm=report["algorithm"])
+        show_replay(env, ref, rollout, report, args.port)
 
 
 if __name__ == "__main__":

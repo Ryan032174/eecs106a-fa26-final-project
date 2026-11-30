@@ -8,13 +8,17 @@ Plumbing follows Lab 7 (visual_servoing/main.py):
   /joint_states (reordered by name)  ->  controller.act(obs, ref)
   -> shared safety layer (session.py) ->  /forward_velocity_controller/commands
 
-Before streaming it moves to ref.q[0] with the scaled_joint_trajectory_controller
-action and switches controllers with `ros2 control switch_controllers`; on any
+Live runs start only if the arm is already within start_tolerance (0.3 rad) of ref.q[0],
+up to whole turns per joint (the lab tuck pose has the base at HOME_Q + 2*pi): the arm is
+first brought there with the TA-approved staged move, never in one large joint move here.
+Whole turns are subtracted from every joint reading, so controllers see simulator-identical
+angles. Before streaming it does the small final move to the start with the
+scaled_joint_trajectory_controller action and switches controllers with `ros2 control switch_controllers`; on any
 exit it sends zeros and switches back.
 
   ros2 run pid_gravity_control hardware_node --ros-args -p dry_run:=false -p speed:=0.25
   ros2 run pid_gravity_control hardware_node --ros-args -p controller:=PPO -p rate_hz:=100.0 \
-      -p policy_file:=<repo>/hardware/ppo_figure8_position_seed0.npz -p speed:=0.25
+      -p policy_file:=<repo>/hardware/ppo_tracking_figure8_position_seed0.npz -p speed:=0.25
 """
 from __future__ import annotations
 
@@ -40,7 +44,7 @@ from sensor_msgs.msg import JointState
 from std_msgs.msg import Float64MultiArray
 from trajectory_msgs.msg import JointTrajectory, JointTrajectoryPoint
 
-from pid_gravity_control.build import hardware_metrics, make_controller
+from pid_gravity_control.build import branch_offsets, hardware_metrics, make_controller
 from pid_gravity_control.session import AbortRun, HardwareSession
 
 JOINT_NAMES = [
@@ -98,6 +102,7 @@ class HardwareNode(Node):
         self.a_max = float(P("a_max", 3.0).value)
         self.error_abort = float(P("error_abort", 0.15).value)
         self.js_timeout = float(P("joint_state_timeout", 0.1).value)
+        self.start_tol = float(P("start_tolerance", 0.3).value)    # live runs: max rad from the start (mod 2*pi)
         self.dry_run = bool(P("dry_run", True).value)
         self.topic = P("velocity_topic", "/forward_velocity_controller/commands").value
         self.streaming_controller = P("velocity_controller", "forward_velocity_controller").value
@@ -112,6 +117,7 @@ class HardwareNode(Node):
         self.cmd_pub = self.create_publisher(Float64MultiArray, self.topic, 10)
         self.traj_client = ActionClient(self, FollowJointTrajectory, f"/{DEFAULT_CONTROLLER}/follow_joint_trajectory")
         self.switched = False
+        self.q_offset = np.zeros(6)
 
     # ---------------------------------------------------------------- inputs
     def _joint_state_cb(self, msg: JointState) -> None:
@@ -210,8 +216,20 @@ class HardwareNode(Node):
         log.info(f"controller={ctrl.name} ({ctrl.rate_hz:.0f} Hz decisions) task={ref.name} "
                  f"loop={self.rate_hz:.0f} Hz dry_run={self.dry_run} length {session.total_time:.1f} s")
 
+        q_now = self.wait_for_joint_states()
+        self.q_offset, dist = branch_offsets(q_now, ref.q[0])
+        if np.any(self.q_offset):
+            log.info(f"joint readings shifted by whole turns {np.round(self.q_offset / (2 * np.pi)).astype(int).tolist()} "
+                     "so controllers see the simulator's joint angles")
+        if dist > self.start_tol:
+            msg = (f"arm is {dist:.2f} rad from the reference start (up to whole turns); "
+                   f"start_tolerance is {self.start_tol:.2f} rad: bring it to the start with the staged move first")
+            if not self.dry_run:
+                raise RuntimeError(msg)
+            log.warn(msg + " (dry run: continuing, nothing is sent)")
+
         if not self.dry_run:
-            self.move_to(ref.q[0])
+            self.move_to(ref.q[0] + self.q_offset)
             if not switch_controllers(self.streaming_controller, DEFAULT_CONTROLLER, log):
                 raise RuntimeError("could not activate the streaming controller")
             self.switched = True
@@ -226,6 +244,7 @@ class HardwareNode(Node):
                 q, qd, age = self.joint_state()
                 if age > self.js_timeout:
                     raise AbortRun(f"joint states stale ({1e3 * age:.0f} ms)")
+                q = q - self.q_offset
                 self.publish(session.step(t, q, qd, dt))
                 if session.done(t):
                     break
@@ -253,6 +272,7 @@ class HardwareNode(Node):
         path = self.log_dir / f"{name}_{ref.name}_{tag}_{stamp}.npz"
         path.parent.mkdir(parents=True, exist_ok=True)
         np.savez_compressed(path, **data, controller=ctrl.name, reference=ref.name, rate_hz=self.rate_hz,
+                            q_offset=getattr(self, "q_offset", np.zeros(6)),
                             interface="velocity (forward_velocity_controller)")
         log.info(f"Saved {path}")
         try:

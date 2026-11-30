@@ -1,0 +1,22 @@
+{
+  "mode": "velocity",
+  "task": "wrist",
+  "cost": "position",
+  "cost_protocol": "stream-cost-v1",
+  "constraint_penalty_weight": 1000.0,
+  "gains_file": "tuned_gains_velocity_dr_wrist.json",
+  "gains_sha256": "4516b6ef1220297b5fa04770f1a2c02d0880f3bb5fcc5c980e270f4d165dfae4",
+  "ppo_seeds": [],
+  "heldout_seed": 9999,
+  "heldout_plants": 4,
+  "speeds": [
+    0.25,
+    0.5,
+    0.75,
+    1.0
+  ],
+  "sensor_noise_std": 1.5e-05,
+  "ood_payload_kg": 2.0,
+  "episodes": 540,
+  "failed_episodes": 49
+}

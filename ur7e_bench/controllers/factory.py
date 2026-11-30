@@ -101,9 +101,12 @@ def make_controller(name: str, params: dict, mode: str = "velocity") -> Controll
     base = name.replace(FEASIBLE, "")
     p = dict(params)
     w_ori = p.pop("plan_w_ori", 1e-2)
-    for key in ("kp", "ki"):
+    for key in ("kp", "ki", "kd"):
         if f"{key}1" in p:
             p[key] = np.array([p.pop(f"{key}{j + 1}") for j in range(6)])
+        elif f"{key}_base" in p and f"{key}_wrist" in p:
+            bv, wv = p.pop(f"{key}_base"), p.pop(f"{key}_wrist")
+            p[key] = np.array([bv, bv, bv, wv, wv, wv])
     if base in ("MPC", "NMPC") and "rate_hz" in p:
         p["rate_hz"] = float(p["rate_hz"])
         p["horizon"] = int(round(PREVIEW_S * p["rate_hz"]))

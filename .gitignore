@@ -38,7 +38,6 @@ hardware/
 # Local RL artifacts; sources and model placeholders stay versioned.
 ppo/models/**
 !ppo/models/.gitkeep
-ppo/logs/
 sac/logs/
 sac/models/**
 !sac/models/.gitkeep

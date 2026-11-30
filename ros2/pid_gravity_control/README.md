@@ -1,7 +1,9 @@
 # pid_gravity_control (ROS 2)
 
-Runs `ur7e_bench` controllers on the lab UR7e: `PID+g` by default, or
-`VelPID+FF`, `MPC` or `NMPC`. The node uses the same controller objects,
+Runs `ur7e_bench` controllers on the lab UR7e: `PID+g` by default, any velocity
+controller of the benchmark factory from a tuned gains file (e.g. `MPC (feasible ref)`,
+`PID+ModelFF (feasible ref)`), or `PPO` / `PPO residual` from an exported policy.
+Plain `MPC` / `NMPC` are refused (use the feasible-ref versions). The node uses the same controller objects,
 reference tasks and metrics as the simulation, so a row on the arm can be
 compared directly with a row in sim. Equations: `docs/PID_GRAVITY.md`.
 
@@ -21,7 +23,8 @@ export UR7E_BENCH_ROOT=~/eecs106a-fa26-final-project
 
 ```bash
 ros2 run ur7e_utils enable_comms                          # terminal 1, leave running
-ros2 run ur7e_utils tuck                                  # terminal 2
+# live runs start only within 0.3 rad of the reference start (HOME_Q, base may be one turn
+# off as at tuck): bring the arm there first with the TA-approved staged move
 
 ros2 launch pid_gravity_control hardware.launch.py        # dry run: computes and logs, sends nothing
 ros2 launch pid_gravity_control hardware.launch.py dry_run:=false                  # figure8 at 0.25x
