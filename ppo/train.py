@@ -69,9 +69,11 @@ def parse_args(argv=None):
                          "checkpoints are always selected on the exact objective")
     ap.add_argument("--constraint-penalty", type=float, default=DEFAULT_CONSTRAINT_PENALTY,
                     help="negative reward per violating joint/constraint per 20 ms (0 disables)")
-    ap.add_argument("--interface", choices=("v1", "v2"), default="v1",
+    ap.add_argument("--interface", choices=("v1", "v2", "t1"), default="v1",
                     help="policy interface: v1 = original 90 obs at 50 Hz; v2 = + integral-of-error "
-                         "features at 100 Hz decisions (policy_interface.INTERFACES)")
+                         "features at 100 Hz decisions; t1 = v2 on the TORQUE interface (torque "
+                         "correction on the reference's inverse-dynamics feedforward) "
+                         "(policy_interface.INTERFACES)")
     ap.add_argument("--lr-schedule", choices=("constant", "linear"), default="constant",
                     help="learning rate: constant 3e-4, or linear decay 3e-4 -> 0 over the run")
     ap.add_argument("--ppo-profile", choices=("standard", "precision"), default="standard",

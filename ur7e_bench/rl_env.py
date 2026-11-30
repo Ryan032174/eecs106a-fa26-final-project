@@ -23,6 +23,7 @@ from .constraints import (DEFAULT_CONSTRAINT_PENALTY, VelocityConstraintMonitor,
                           constraint_penalty, failure_constraint_penalty)
 from .model import PlantParams
 from .policy_interface import (ACTION_SCALE, CONTROL_HZ, PREVIEW_H, build_obs, clip_action, interface_spec,
+                               torque_command,
                                update_integral, velocity_command)
 from .randomization import TRAIN_SPEEDS, sample_plant, sample_speed
 from .references import TASKS
@@ -94,6 +95,13 @@ class URTrackingEnv(gym.Env):
             raise ValueError("residual RL uses the v1 observation at 50 Hz decisions")
         spec = interface_spec(interface)
         self.rate_hz, self.use_integral = spec["rate_hz"], spec["integral"]
+        self.output = spec["output"]          # "velocity" or "torque" (UREnv mode)
+        if self.output == "torque" and residual_base is not None:
+            raise ValueError("residual RL is velocity-only")
+        self._dyn = None
+        if self.output == "torque":
+            from .controllers.base import NominalDynamics
+            self._dyn = NominalDynamics()
         self.every = int(round(STREAM_HZ / self.rate_hz))
         obs_dim = spec["obs_dim"]  # err, err_d, q, qd, preview, prev action (+ integral in v2)
         self.observation_space = gym.spaces.Box(-np.inf, np.inf, (obs_dim,), np.float32)
@@ -139,7 +147,7 @@ class URTrackingEnv(gym.Env):
         sim_seed = options.get("sim_seed")
         if sim_seed is None:
             sim_seed = int(self.np_random.integers(1 << 31))
-        self.sim = UREnv(plant=self.plant, mode="velocity", sensor_noise_std=self.noise,
+        self.sim = UREnv(plant=self.plant, mode=self.output, sensor_noise_std=self.noise,
                          seed=sim_seed)
         self._last_obs = self.sim.reset(self.ref.q[0])
         self.prev_action = np.zeros(6)
@@ -241,8 +249,14 @@ class URTrackingEnv(gym.Env):
         if self.residual_base is not None and not failure_reason:
             report, count, interval_cost, failure_reason = self._residual_window(a)
         elif not failure_reason:
-            command = velocity_command(a, self._last_obs.t, self.ref)
-            report = self.constraint_monitor.check(command, self._last_obs.qd)
+            if self.output == "torque":
+                # No servo-acceleration constraint on the torque interface (UREnv.run monitors
+                # velocity mode only); the robot's protective stop is a failure (check_failure).
+                command = torque_command(a, self._last_obs.t, self.ref, self._dyn)
+                report = None
+            else:
+                command = velocity_command(a, self._last_obs.t, self.ref)
+                report = self.constraint_monitor.check(command, self._last_obs.qd)
             for _ in range(min(self.every, self.total_stream_steps - self.stream_steps)):
                 tau, _ = self.sim._stream_step(command)
                 self._last_obs = self.sim._obs()

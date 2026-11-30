@@ -88,8 +88,7 @@ def main():
     ap.add_argument("--out-dir", type=pathlib.Path, default=ROOT / "results",
                     help="output folder; default preserves the frozen benchmark filenames")
     args = ap.parse_args()
-    if args.ppo and args.mode != "velocity":
-        raise SystemExit("--ppo: PPO acts on the velocity interface")
+
     if args.sac and args.mode != "velocity":
         raise SystemExit("--sac: SAC acts on the velocity interface")
     if args.sac_experimental and not args.sac:
@@ -113,6 +112,8 @@ def main():
         policies = {sd: load_ppo(sd, args.ppo_dir, expected_task=args.task, expected_cost=args.cost)
                     for sd in args.ppo}
         for sd, pol in policies.items():
+            if pol.output != args.mode:
+                raise SystemExit(f"PPO seed {sd} outputs {pol.output} commands; evaluate it with --mode {pol.output}")
             if pol.benchmark_config.get("constraint_penalty_weight", 0.0) != weight:
                 raise SystemExit(f"PPO seed {sd} was trained with a different constraint penalty than the "
                                  f"classical tuning ({weight})")

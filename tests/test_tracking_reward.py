@@ -142,3 +142,45 @@ def test_train_ppo_accepts_the_tracking_reward():
     from ppo.train import parse_args
     args = parse_args(["--reward", "tracking"])
     assert args.reward == "tracking"
+
+
+def test_torque_interface_t1_env_and_controller_agree():
+    """t1: same observation as v2, torque = nominal gravity-free inverse dynamics of the reference
+    + TORQUE_ACTION_SCALE * action; the env runs UREnv in torque mode and the evaluation
+    controller outputs the identical torque."""
+    from ur7e_bench.controllers.learned import PolicyController
+    from ur7e_bench.policy_interface import TORQUE_ACTION_SCALE, interface_spec
+    from ur7e_bench.rl_env import URTrackingEnv
+    assert interface_spec("t1")["output"] == "torque" and interface_spec("t1")["obs_dim"] == 96
+    with pytest.raises(ValueError):
+        URTrackingEnv(interface="t1", residual_base="PID+g")
+    env = URTrackingEnv(seed=2, interface="t1", reward_mode="tracking")
+    obs, _ = env.reset(options={"speed": 0.5})
+    assert env.sim.mode == "torque" and obs.shape == (96,)
+
+    class Fixed:
+        def predict(self, o, deterministic=True):
+            return np.full(6, 0.3, np.float32), None
+
+    ctrl = PolicyController(Fixed(), interface="t1")
+    assert ctrl.output == "torque"
+    ctrl.reset(env.ref)
+    tau = ctrl.act(env._last_obs, env.ref)
+    q_r, qd_r, qdd_r = env.ref.at(env._last_obs.t)
+    np.testing.assert_allclose(tau, env._dyn.inverse(q_r, qd_r, qdd_r) + float(np.float32(0.3)) * TORQUE_ACTION_SCALE, rtol=1e-12)
+    # A joint-space PD expressed in the action space tracks the figure-8 without failing:
+    # the parameterization can represent a working controller.
+    done = False
+    while not done:
+        o = env._last_obs
+        q_r, qd_r, _ = env.ref.at(o.t)
+        w = np.array([1, 1, 1, .2, .2, .2])
+        a = np.clip((1000 * w * (q_r - o.q) + 60 * w * (qd_r - o.qd)) / TORQUE_ACTION_SCALE, -1, 1)
+        _, _, done, _, info = env.step(a.astype(np.float32))
+    assert not info["failed"]
+    assert info["speed_constraint_count"] == 0 and info["acceleration_constraint_count"] == 0
+
+
+def test_train_ppo_accepts_the_torque_interface():
+    from ppo.train import parse_args
+    assert parse_args(["--interface", "t1", "--reward", "tracking"]).interface == "t1"

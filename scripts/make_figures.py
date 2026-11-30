@@ -247,7 +247,9 @@ def _setup_label(cfg: dict, folder: str) -> str:
     """One line per training setup: algorithm variant, reward, interface, budget."""
     kind = "PPO residual" if cfg.get("residual_base") else "PPO"
     label = f"{kind}, {cfg.get('reward_mode', 'shaped')} reward"
-    if cfg.get("policy_interface", "v1") != "v1":
+    if cfg.get("policy_interface", "v1") == "t1":
+        label += ", torque interface"
+    elif cfg.get("policy_interface", "v1") != "v1":
         label += f", {cfg['policy_interface']}"
     steps = cfg.get("requested_transitions")
     if steps:
