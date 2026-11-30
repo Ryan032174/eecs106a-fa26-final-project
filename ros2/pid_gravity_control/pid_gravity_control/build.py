@@ -49,6 +49,8 @@ def make_controller(name: str, gains_file: str, seed: int, pid_params: dict, rat
         if not policy_file or not Path(policy_file).expanduser().is_file():
             raise ValueError(f"{name} needs -p policy_file:=<exported .npz> (scripts/export_policy.py)")
         ctrl = load_policy_npz(Path(policy_file).expanduser(), name=name, base_rate_hz=rate_hz)
+        if getattr(ctrl, "output", "velocity") != "velocity":
+            raise ValueError(f"{policy_file} is a {ctrl.output}-interface policy; the node sends velocity commands")
         cfg = ctrl.benchmark_config
         if name == "PPO" and abs(rate_hz / CONTROL_HZ - round(rate_hz / CONTROL_HZ)) > 1e-9:
             raise ValueError(f"PPO decides at {CONTROL_HZ:.0f} Hz: use a loop rate that is a multiple "
