@@ -40,10 +40,13 @@ HELDOUT = "held-out randomized plants"
 TASK_FILES = [("figure8", ""), ("wrist", "_wrist"), ("wrist, pose cost", "_wrist_pose")]
 # Later PPO evaluations kept next to the frozen file (results/metrics_<mode><sfx><extra>.csv): only
 # their PPO rows are merged in, under this name. The frozen files themselves are never modified.
-EXTRA_PPO = [("_tracking", "PPO (tracking reward)")]
+# (file suffix, controller name in that file, name shown in the figures)
+EXTRA_PPO = [("_tracking", "PPO", "PPO (tracking reward)"),
+             ("_pdtarget", "PPO", "PPO (PD-target actions)"),
+             ("_sac_tracking", "SAC", "SAC (tracking reward)")]
 
 # colours: validated categorical palette (dataviz reference instance), fixed order
-FAMILY = {"PID-type": "#2a78d6", "model-based": "#1baf7a", "RL (PPO)": "#eb6834"}
+FAMILY = {"PID-type": "#2a78d6", "model-based": "#1baf7a", "RL": "#eb6834"}
 SERIES = ["#2a78d6", "#eb6834", "#1baf7a", "#eda100", "#e87ba4", "#008300", "#6250d6", "#e34948"]
 INK, INK2, GRID, SURFACE = "#0b0b0b", "#52514e", "#e4e3df", "#fcfcfb"
 PID_TYPE = ("VelPID+FF", "PID+g", "PID+FF")
@@ -51,7 +54,9 @@ PID_TYPE = ("VelPID+FF", "PID+g", "PID+FF")
 # Velocity-only and torque-only controllers that never share a figure share a colour.
 COLOR = {"VelPID+FF": "#2a78d6", "PID+FF": "#2a78d6", "PID+g": "#eb6834", "PID+ModelFF": "#eda100",
          "CTC": "#eda100", "MPC": "#1baf7a", "NMPC": "#6250d6", "PPO": "#e34948",
-         "PPO residual": "#e87ba4", "PPO (tracking reward)": "#008300"}
+         "PPO residual": "#e87ba4", "PPO (tracking reward)": "#008300",
+         # torque-only (no residual there) and velocity-only rows reuse colours free in their figures
+         "PPO (PD-target actions)": "#e87ba4", "SAC (tracking reward)": "#5b5b5b"}
 
 
 def base_of(name: str) -> str:
@@ -72,8 +77,8 @@ def log_axis(axis):
 
 def family(name: str) -> str:
     base = name.replace(" (feasible ref)", "")
-    if base.startswith("PPO"):
-        return "RL (PPO)"
+    if base.startswith(("PPO", "SAC")):
+        return "RL"
     return "PID-type" if base in PID_TYPE else "model-based"
 
 
@@ -89,16 +94,17 @@ def is_failed(row) -> bool:
 def load_metrics(path: pathlib.Path, extras=()):
     """{(scenario, controller, speed): array over tuning seeds of mean-over-plants RMSE (NaN = failed)}
 
-    extras: (path, name) pairs of later evaluations whose PPO rows are added under `name`."""
+    extras: (path, controller, name) triples of later evaluations whose `controller` rows are
+    added under `name`."""
     acc = defaultdict(lambda: defaultdict(list))
     order = []
-    sources = [(path, None)] + [(p, n) for p, n in extras if p.exists()]
-    for src, rename in sources:
+    sources = [(path, None, None)] + [(p, c, n) for p, c, n in extras if p.exists()]
+    for src, only, rename in sources:
         with open(src, newline="") as f:
             for row in csv.DictReader(f):
                 ctrl = row["controller"]
                 if rename is not None:
-                    if ctrl != "PPO":
+                    if ctrl != only:
                         continue
                     ctrl = rename
                 key = (row["scenario"], ctrl, float(row["speed"]))
@@ -249,6 +255,8 @@ def _setup_label(cfg: dict, folder: str) -> str:
     label = f"{kind}, {cfg.get('reward_mode', 'shaped')} reward"
     if cfg.get("policy_interface", "v1") == "t1":
         label += ", torque interface"
+    elif cfg.get("policy_interface", "v1") == "t2":
+        label += ", torque, PD-target actions"
     elif cfg.get("policy_interface", "v1") != "v1":
         label += f", {cfg['policy_interface']}"
     steps = cfg.get("requested_transitions")
@@ -317,7 +325,7 @@ def ppo_learning(tables_velocity, out):
             data, order = tables_velocity[key]
             best = [np.nanmean([median_or_fail(data.get((HELDOUT, c, s))) for s in
                                 sorted({k[2] for k in data if k[0] == HELDOUT})])
-                    for c in order if family(c) != "RL (PPO)"]
+                    for c in order if family(c) != "RL"]
             best = [b for b in best if np.isfinite(b)]
             if best:
                 ax.axhline(min(best), color=INK2, lw=1.2, ls="--")
@@ -369,7 +377,7 @@ def main():
         for task, sfx in TASK_FILES:
             path = RESULTS / f"metrics_{mode}{sfx}.csv"
             if path.exists():
-                tables[task] = load_metrics(path, [(RESULTS / f"metrics_{mode}{sfx}{x}.csv", n) for x, n in EXTRA_PPO])
+                tables[task] = load_metrics(path, [(RESULTS / f"metrics_{mode}{sfx}{x}.csv", c, n) for x, c, n in EXTRA_PPO])
         if not tables:
             continue
         if mode == "velocity":

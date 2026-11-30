@@ -96,6 +96,7 @@ class URTrackingEnv(gym.Env):
         spec = interface_spec(interface)
         self.rate_hz, self.use_integral = spec["rate_hz"], spec["integral"]
         self.output = spec["output"]          # "velocity" or "torque" (UREnv mode)
+        self.pd_target = bool(spec.get("pd_target", False))
         if self.output == "torque" and residual_base is not None:
             raise ValueError("residual RL is velocity-only")
         self._dyn = None
@@ -252,7 +253,8 @@ class URTrackingEnv(gym.Env):
             if self.output == "torque":
                 # No servo-acceleration constraint on the torque interface (UREnv.run monitors
                 # velocity mode only); the robot's protective stop is a failure (check_failure).
-                command = torque_command(a, self._last_obs.t, self.ref, self._dyn)
+                o = self._last_obs
+                command = torque_command(a, o.t, self.ref, self._dyn, o.q, o.qd, self.pd_target)
                 report = None
             else:
                 command = velocity_command(a, self._last_obs.t, self.ref)

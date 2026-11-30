@@ -17,9 +17,18 @@ INTEGRAL_LIMIT = 0.05   # rad s (PID+ModelFF's default clamp)
 # reference (torque_command), the torque analogue of velocity PPO's qd_ref + correction and of
 # the feedforward every classical torque controller uses. The env/robot adds gravity.
 TORQUE_ACTION_SCALE = np.array([30.0, 30.0, 30.0, 5.6, 5.6, 5.6])   # N m per unit action (20 % of the limits)
+# "t2": torque interface with PD-target actions, the standard action space of torque-level RL
+# (e.g. legged locomotion): the policy shifts the joint position target by PD_TARGET_SCALE * a
+# and a FIXED, untuned joint PD turns it into torque on top of the same feedforward:
+#   tau = ID(q_ref, qd_ref, qdd_ref) + KP (q_ref + s a - q) + KD (qd_ref - qd).
+# The fixed PD makes this partly model-based (like PPO residual), and is reported as such.
+PD_TARGET_SCALE = 0.02                                               # rad per unit action
+PD_KP = np.array([1000.0, 1000.0, 1000.0, 200.0, 200.0, 200.0])      # N m / rad
+PD_KD = np.array([60.0, 60.0, 60.0, 12.0, 12.0, 12.0])               # N m s / rad
 INTERFACES = {"v1": dict(rate_hz=50.0, integral=False, obs_dim=90, output="velocity"),
               "v2": dict(rate_hz=100.0, integral=True, obs_dim=96, output="velocity"),
-              "t1": dict(rate_hz=100.0, integral=True, obs_dim=96, output="torque")}
+              "t1": dict(rate_hz=100.0, integral=True, obs_dim=96, output="torque"),
+              "t2": dict(rate_hz=100.0, integral=True, obs_dim=96, output="torque", pd_target=True)}
 
 
 def interface_spec(version: str) -> dict:
@@ -58,9 +67,14 @@ def velocity_command(action, t, ref):
     return ref.at(t)[1] + ACTION_SCALE * clip_action(action)
 
 
-def torque_command(action, t, ref, dynamics):
-    """Torque interface ("t1"): gravity-free nominal inverse dynamics along the reference plus
-    TORQUE_ACTION_SCALE * action, held until the next decision. `dynamics` is a
-    controllers.base.NominalDynamics (the nominal model only, as for classical controllers)."""
+def torque_command(action, t, ref, dynamics, q=None, qd=None, pd_target=False):
+    """Torque interface. "t1": gravity-free nominal inverse dynamics along the reference plus
+    TORQUE_ACTION_SCALE * action. "t2" (pd_target): the same feedforward plus the fixed joint PD
+    towards q_ref + PD_TARGET_SCALE * action (needs the measured q, qd). Held until the next
+    decision. `dynamics` is a controllers.base.NominalDynamics (nominal model only)."""
     q_r, qd_r, qdd_r = ref.at(t)
-    return dynamics.inverse(q_r, qd_r, qdd_r) + TORQUE_ACTION_SCALE * clip_action(action)
+    a = clip_action(action)
+    ff = dynamics.inverse(q_r, qd_r, qdd_r)
+    if pd_target:
+        return ff + PD_KP * (q_r + PD_TARGET_SCALE * a - q) + PD_KD * (qd_r - qd)
+    return ff + TORQUE_ACTION_SCALE * a

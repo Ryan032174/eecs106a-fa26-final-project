@@ -28,7 +28,8 @@ class PolicyController(Controller):
         self.interface = interface
         spec = interface_spec(interface)
         self.rate_hz, self.use_integral = spec["rate_hz"], spec["integral"]
-        self.output = spec["output"]   # "torque" for the t1 interface: gravity-free torque command
+        self.output = spec["output"]   # "torque" for the t1/t2 interfaces: gravity-free torque command
+        self.pd_target = bool(spec.get("pd_target", False))
         self._dyn = None
         if self.output == "torque":
             from .base import NominalDynamics
@@ -56,7 +57,7 @@ class PolicyController(Controller):
         a = clip_action(a)
         self.prev_action = a
         if self.output == "torque":
-            return torque_command(a, obs.t, ref, self._dyn)
+            return torque_command(a, obs.t, ref, self._dyn, obs.q, obs.qd, self.pd_target)
         return velocity_command(a, obs.t, ref)
 
 

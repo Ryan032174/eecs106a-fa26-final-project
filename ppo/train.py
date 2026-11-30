@@ -66,11 +66,15 @@ def parse_args(argv=None):
                          "objective) or 'tracking' (tracking_reward.pure_tracking_reward); checkpoints are selected on the exact objective either way")
     ap.add_argument("--constraint-penalty", type=float, default=DEFAULT_CONSTRAINT_PENALTY,
                     help="negative reward per violating joint/constraint per 20 ms (0 disables)")
-    ap.add_argument("--interface", choices=("v1", "v2", "t1"), default="v1",
+    ap.add_argument("--interface", choices=("v1", "v2", "t1", "t2"), default="v1",
                     help="policy interface: v1 = original 90 obs at 50 Hz; v2 = + integral-of-error "
                          "features at 100 Hz decisions; t1 = v2 on the TORQUE interface (torque "
-                         "correction on the reference's inverse-dynamics feedforward) "
+                         "correction on the reference's inverse-dynamics feedforward); t2 = torque "
+                         "with PD-target actions (fixed joint PD towards q_ref + 0.02 rad x action) "
                          "(policy_interface.INTERFACES)")
+    ap.add_argument("--log-std-init", type=float, default=-1.0,
+                    help="initial log std of the Gaussian policy (default -1.0, std 0.37); lower = "
+                         "gentler initial exploration")
     ap.add_argument("--lr-schedule", choices=("constant", "linear"), default="constant",
                     help="learning rate: constant 3e-4, or linear decay 3e-4 -> 0 over the run")
     ap.add_argument("--residual-base", metavar="CONTROLLER",
@@ -185,7 +189,7 @@ def experiment_config(args, seed):
                gamma=(0.98 if spec["rate_hz"] <= 50 else 0.99) if args.reward in ("shaped", "tracking") else 1.0, gae_lambda=0.95, ent_coef=0.0,
                clip_range=0.2, target_kl=0.02,
                n_epochs=10, vf_coef=0.5, max_grad_norm=0.5, normalize_advantage=True,
-               policy_kwargs=dict(net_arch=dict(pi=[256, 256], vf=[256, 256]), log_std_init=-1.0))
+               policy_kwargs=dict(net_arch=dict(pi=[256, 256], vf=[256, 256]), log_std_init=args.log_std_init))
     conditions = training_conditions(args.validation_conditions, seed=args.validation_seed)
     base_params, base_file, base_sha, base_seed = residual_gains(args, seed)
     config = dict(
@@ -200,7 +204,7 @@ def experiment_config(args, seed):
         constraint_evaluation="raw command and measured velocity before clipping; nominal input-offset observer",
         trajectory_config=CIRCLE_CONFIG if args.task == "circle" else {"task": args.task},
         requested_transitions=args.steps, envs=args.envs, environment_seeds=[seed * 1000 + i for i in range(args.envs)],
-        policy_interface=args.interface, lr_schedule=args.lr_schedule,
+        policy_interface=args.interface, lr_schedule=args.lr_schedule, log_std_init=args.log_std_init,
         rate_hz=spec["rate_hz"], stream_hz=STREAM_HZ, physics_dt=PHYSICS_DT,
         observation_dim=spec["obs_dim"],
         observation_order=["q_ref-q", "qd_ref-qd", "q", "qd", "future_q-q", "previous_action"]
@@ -241,7 +245,11 @@ def make_callback(prefix, vecnorm, config, conditions, reference_factory=None):
     from ur7e_bench.rl_env import _reference
 
     reference_factory = reference_factory or (lambda speed: _reference(speed, config["task"]))
-    validation = [(UREnv(plant=p, mode="velocity", sensor_noise_std=MEASURED_JOINT_NOISE_STD, seed=30_000 + i),
+    from ur7e_bench.policy_interface import interface_spec
+    # validate in the command mode the policy outputs (torque for t1/t2): checkpoint selection
+    # must see the same interface as training and the held-out evaluation
+    val_mode = interface_spec(config.get("policy_interface", "v1"))["output"]
+    validation = [(UREnv(plant=p, mode=val_mode, sensor_noise_std=MEASURED_JOINT_NOISE_STD, seed=30_000 + i),
                    reference_factory(s), 30_000 + i) for i, (p, s) in enumerate(conditions)]
 
     class BenchmarkCallback(BaseCallback):
@@ -318,8 +326,8 @@ def make_callback(prefix, vecnorm, config, conditions, reference_factory=None):
                           episode_cost=float(np.mean([row["episode_cost"] for row in rows])),
                           training_episode_cost=finite_cost,
                           ppo_episode_cost=augmented_cost,
-                          speed_constraint_count=sum(row["speed_constraint_count"] for row in rows),
-                          acceleration_constraint_count=sum(row["acceleration_constraint_count"] for row in rows),
+                          speed_constraint_count=sum(row.get("speed_constraint_count", 0) for row in rows),  # none on torque
+                          acceleration_constraint_count=sum(row.get("acceleration_constraint_count", 0) for row in rows),
                           ee_rmse_mm=float(np.mean([row["ee_rmse_mm"] for row in rows])),
                           wall_s=time.perf_counter() - self.started)
             for key, value in record.items():

@@ -159,3 +159,23 @@ def test_torque_interface_t1_env_and_controller_agree():
 def test_train_ppo_accepts_the_torque_interface():
     from ppo.train import parse_args
     assert parse_args(["--interface", "t1", "--reward", "tracking"]).interface == "t1"
+
+
+def test_torque_policies_are_validated_on_the_torque_interface(tmp_path):
+    """Checkpoint selection must run torque policies in torque mode (a velocity-mode validation
+    made every torque checkpoint fail, Nov 30). With PD-target actions (t2) the untrained policy
+    is the fixed PD plus a tiny offset, which completes the path: 0 validation failures."""
+    pytest.importorskip("stable_baselines3")
+    import csv
+    import subprocess
+    import sys
+    from pathlib import Path
+    root = Path(__file__).parents[1]
+    out = tmp_path / "t2"
+    subprocess.run([sys.executable, str(root / "scripts/train_ppo.py"), "--task", "figure8", "--cost", "position",
+                    "--reward", "tracking", "--interface", "t2", "--steps", "256", "--envs", "1",
+                    "--rollout-steps", "128", "--batch-size", "128", "--eval-every", "128",
+                    "--validation-conditions", "1", "--out-dir", str(out), "--overwrite"],
+                   check=True, cwd=root, capture_output=True)
+    rows = list(csv.DictReader(open(out / "ppo_seed0_validation.csv")))
+    assert rows and int(float(rows[0]["failures"])) == 0, rows[0]
