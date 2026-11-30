@@ -36,6 +36,7 @@ results/videos/
 hardware/
 
 # Local RL artifacts; sources and model placeholders stay versioned.
+ppo/logs/
 ppo/models/**
 !ppo/models/.gitkeep
 sac/logs/

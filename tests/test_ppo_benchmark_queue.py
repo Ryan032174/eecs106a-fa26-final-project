@@ -41,6 +41,11 @@ def test_completed_runs_require_matching_ppo_protocol_and_budget(tmp_path):
                              source_sha256={"ppo/train.py": "expected"}))
     path.write_text(json.dumps(value))
     assert completed(job, tmp_path, {"ppo/train.py": "expected"})
+    value['config']['ppo_profile'] = 'precision'
+    path.write_text(json.dumps(value))
+    with pytest.raises(RuntimeError, match='does not match'):
+        completed(job, tmp_path)
+    value['config']['ppo_profile'] = 'standard'
     value["config"]["residual_base"] = "MPC"
     path.write_text(json.dumps(value))
     with pytest.raises(RuntimeError, match="does not match"):

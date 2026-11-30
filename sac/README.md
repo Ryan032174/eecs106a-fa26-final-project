@@ -17,7 +17,10 @@ features at 50 Hz and command `qd_ref + 0.5 * action`. Training starts at rest a
 runs full references. Noise is the measured 1.5e-5 rad position / 1.5e-4 rad/s
 velocity noise, and the supplied Hand-E is scaled to 1.07 kg. The default
 `shaped` reward, reward normalization and observation normalization match PPO;
-`--reward exact` selects the existing exact reward. Both are selected and scored
+`--reward tracking` retains integration's joint/TCP/velocity reward;
+`--reward tracking_shared_cost` selects the separate 20 mm / 3 mm shared-cost
+option without raw joint/velocity bonuses. `--reward exact` selects the existing
+exact reward. All modes are selected and scored
 using the exact shared `ppo_episode_cost`, including constraint penalty 1000.
 
 SAC defaults: replay capacity 300000, batch size 256, 5000 uniform warmup
@@ -134,3 +137,66 @@ exact-budget completion checks prevent silent changes or duplicate runs.
 After all six runs, `scripts/evaluate_velocity.py` scores the same held-out/OOD
 plants, costs and constraints as PPO. Existing frozen result files are preserved.
 Merging these scripts does not create a task or launch training.
+
+## Faster SAC training
+
+Choose a labelled SAC training profile; all use the existing environment,
+network architecture, action interface, rewards and exact-objective validation.
+
+| Profile | Default environments | Collection steps per environment | Gradient updates per transition | Default model root |
+|---|---:|---:|---:|---|
+| `standard` | 4 | 1 | 1 | `sac/models/frozen` |
+| `batched` | 1 | 4 | 1 | `sac/models/batched` |
+| `fast` | 1 | 4 | 0.25 | `sac/models/fast` |
+
+`batched` groups collection/update calls without reducing the number of gradient
+updates. It is a timing comparison; batching alone may be slower on a CPU.
+`fast` reduces the
+update budget to one quarter: approximately 248,750 updates after 5,000 warmup
+transitions in a 1M run, compared with 995,000 for standard SAC. This can change
+learning quality; compare the unchanged validation objective and held-out
+evaluation before choosing it for the final benchmark. It remains standalone SAC.
+The original profile is the default and retains the existing hyperparameters.
+
+```bash
+python -B sac/train.py --sac-profile fast --envs 1 --steps 1000000 \
+  --task figure8 --cost position --reward shaped
+python -B sac/benchmark_speed.py --profiles standard batched fast
+```
+
+Timing uses the real shared simulator with live replay/gradient updates after
+warmup; it saves no benchmark model and does not establish tracking accuracy.
+It writes `sac/reports/throughput/benchmark.json`. Actual speed depends on the
+host and background load; full-run validation and checkpoint I/O add overhead.
+
+Measured on this laptop's CPU with other training active, using 512 warmup
+transitions and a 2,048-transition timing window:
+
+| Configuration | Transitions/s | Gradient updates in window | Relative throughput |
+|---|---:|---:|---:|
+| Standard, 1 environment | 37.8 | 2,048 | 1.00x |
+| Fast, 1 environment | 77.0 | 512 | 2.04x |
+| Fast, 2 subprocess environments | 41.1 | 512 | 1.09x |
+
+The one-environment fast run spent 6.04 seconds in optimization versus 24.42
+seconds for standard SAC. These are short-window timings, not completed 1M
+runs or accuracy results. Extra subprocesses were slower on this host, so one
+environment is the faster profile's default. Details and source hashes are in
+`sac/reports/throughput/`.
+
+`--train-freq`, `--gradient-steps`, `--torch-threads`, `--vec-env` and `--device`
+allow explicit tuning. For multiple environments, fast's default gradient count
+scales with the environment count so its update ratio remains 0.25. The step
+budget must divide exactly by `envs * train_freq` to prevent collection overshoot.
+CUDA is optional and requires a CUDA-capable PyTorch runtime; CPU is the default.
+Profile, configured/actual update counts, execution settings and source hashes
+are saved in each run. Fast/batched logs have separate directories under
+`sac/logs/<profile>/`, so their TensorBoard/CSV histories do not overwrite baseline.
+
+`sac/reward_experiments.py plan` plans the two tasks with shaped/shared-cost
+tracking rewards under the same fast profile (1M, seed 0 each). This is a
+separate ablation under `sac/{models,logs,reports}/reward_comparison_fast_1m_seed0`.
+The full frozen six-run queue retains the original standard profile. Changing
+an existing run's profile is not supported: checkpoints omit the replay buffer.
+The stop-after-current helper and read-only diagnostic/analysis scripts preserve
+existing runs and evaluate them through the shared scorer.

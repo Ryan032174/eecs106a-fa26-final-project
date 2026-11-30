@@ -71,6 +71,12 @@ def test_queue_reuses_only_exact_completed_runs(tmp_path):
                              requested_transitions=3_000_000, source_sha256={"source.py": "expected"}))
     path.write_text(json.dumps(value))
     assert completed(job, tmp_path, {"source.py": "expected"})
+    value['config']['sac_profile'] = 'fast'
+    path.write_text(json.dumps(value))
+    with pytest.raises(RuntimeError, match='training profile'):
+        completed(job, tmp_path)
+    value['config']['sac_profile'] = 'standard'
+    path.write_text(json.dumps(value))
     with pytest.raises(RuntimeError, match="different source"):
         completed(job, tmp_path, {"source.py": "different"})
     value["budget"]["transitions"] = 1_000_000

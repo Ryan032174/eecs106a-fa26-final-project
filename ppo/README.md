@@ -61,3 +61,28 @@ The queue uses `PPO_PYTHON` or `$HOME/.venvs/eecs106a-fa26-final-project/bin/pyt
 in WSL Ubuntu. Scheduling runs on the machine executing the PowerShell script;
 there is no remote training service. Registering a task is an explicit action,
 independent of installing or merging these scripts.
+
+## Additional reward studies and diagnostics
+
+Integration's existing `--reward tracking` retains its original joint/TCP/velocity
+bonuses. The local shared-cost study uses the distinct `--reward tracking_shared_cost`
+mode: 20 mm and 3 mm exponential bonuses on the shared stream cost, without raw
+joint/velocity bonuses. The default remains `shaped`, and selection/scoring use
+the exact shared objective for every mode. Historical local study artifacts
+called the shared-cost variant `tracking`; their source snapshots and
+`shared-cost-multiscale-v1` profile distinguish them from integration's results.
+
+`train_reward_variant.py --reward tracking_1mm_bonus` adds a separately balanced
+1 mm bonus, with 0.75/0.5/0.25 broad/mid/fine weights and bounded effort/smoothness
+regularization. It reuses standard PPO updates and the original simulator;
+`reward_catalog.py` records all three study definitions and signal checks.
+`figure8_reward_study.py` records the single-seed 1M pilot and scores selected
+checkpoints through `score_reward_variant.py` / `scripts/evaluate_velocity.py`.
+Study results remain separate from the frozen tables, with failures, constraints,
+normalization pairs and selected/final checkpoints retained.
+
+`--ppo-profile precision` is an additional PPO-only optimizer option with a
+smaller actor learning rate and an independent critic update. Standard PPO
+remains the default. Its reward, observations, action mapping, failure guards
+and exact checkpoint selection are unchanged; the profile is recorded for
+comparison. These scripts do not launch a training queue on import or merge.

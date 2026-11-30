@@ -99,6 +99,7 @@ def verify_plan(plan, root=ROOT):
 
 def training_command(job):
     return [sys.executable, "-B", "sac/train.py", "--task", job["task"], "--cost", job["cost"],
+            "--sac-profile", "standard", "--reward", "shaped", "--train-freq", "1", "--gradient-steps", "-1",
             "--seed", str(job["seed"]), "--steps", str(job["steps"]), "--envs", str(job["envs"]),
             "--models-dir", str(MODELS), "--logs-dir", str(QUEUE / "training")]
 
@@ -115,6 +116,8 @@ def completed(job, model_root=MODELS, sources=None):
     if value.get("status") != "complete":
         return False
     config = value["config"]
+    if config.get('sac_profile', 'standard') != 'standard' or config.get('reward_mode', 'shaped') != 'shaped':
+        raise RuntimeError(f"Completed checkpoint does not match the baseline training profile: {path}")
     if (config.get("benchmark_profile") != PROFILE or config.get("task") != job["task"]
             or config.get("cost") != job["cost"] or config.get("seed") != job["seed"]
             or config.get("requested_transitions") != job["steps"]
