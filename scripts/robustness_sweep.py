@@ -50,6 +50,10 @@ FACTORS = [
 ]
 CLASSICAL = ["VelPID+FF (feasible ref)", "PID+g (feasible ref)", "PID+ModelFF (feasible ref)",
              "MPC (feasible ref)", "NMPC"]
+# Later classical tunings kept in their own gains file: (gains file, controller in it, name shown).
+# Same tuner, protocol and held-out plants as the frozen file (results/v2 = Mihir's refined PID+ModelFF).
+EXTRA_CLASSICAL = [("results/v2/tuned_gains_velocity_dr.json", "PID+ModelFF (feasible ref)",
+                    "PID+ModelFF refined (feasible ref)")]
 FIELDS = ["factor", "level", "controller", "seed", "plant_index", "failed", "failure_reason",
           "ee_rmse_mm", "ori_rms_deg", "ppo_episode_cost", "rate_hz"]
 
@@ -86,12 +90,21 @@ def plant_for(factor, level, base):
 _CACHE = {}
 
 
+def factory_name(name):
+    """Controller name the factory knows (shown names of EXTRA_CLASSICAL rows carry a tag)."""
+    for _, src, shown in EXTRA_CLASSICAL:
+        if name == shown:
+            return src
+    return name
+
+
 def _controller(spec, factor, level):
     """Fresh controller for one episode; learned policies are loaded once per worker."""
     kind, name, seed, extra = spec
     if kind == "classical":
         from ur7e_bench.controllers.factory import CLASSES, FEASIBLE, make_controller
         params = dict(extra)
+        name = factory_name(name)
         if factor == "rate":
             base = name.replace(FEASIBLE, "")
             sig = inspect.signature(CLASSES[base]).parameters.get("rate_hz")
@@ -134,6 +147,10 @@ def plot(rows, out_png, out_md):
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
     ctrls = list(dict.fromkeys(r["controller"] for r in rows))
+    for _, src, shown in EXTRA_CLASSICAL:      # show each extra row next to its source controller
+        if shown in ctrls and src in ctrls:
+            ctrls.remove(shown)
+            ctrls.insert(ctrls.index(src) + 1, shown)
     table = {}
     for c in ctrls:
         for f, _, levels, _ in FACTORS:
@@ -158,8 +175,8 @@ def plot(rows, out_png, out_md):
                 continue
             ys = [table[(c, f, lv)] for lv in xs]
             col = mf.color_of(c)
-            ls = "--" if mf.family(c) == "RL" else "-"
-            ax.plot(xs, ys, ls, color=col, lw=1.8, marker="o", ms=4, label=c)
+            ls = "--" if mf.family(c) == "RL" else (":" if "refined" in c else "-")
+            ax.plot(xs, ys, ls, color=col, lw=1.8, marker="s" if "refined" in c else "o", ms=4, label=c)
             fails = [x for x, y in zip(xs, ys) if not np.isfinite(y)]
             if fails:
                 ax.plot(fails, [top] * len(fails), "x", color=col, ms=8, mew=2)
@@ -218,6 +235,11 @@ def main():
         for run in tuned["controllers"].get(name, []):
             if run["seed"] in args.seeds:
                 specs.append(("classical", name, run["seed"], tuple(sorted(run["best_params"].items()))))
+    for path, src, shown in EXTRA_CLASSICAL:
+        if (ROOT / path).exists():
+            for run in json.loads((ROOT / path).read_text())["controllers"].get(src, []):
+                if run["seed"] in args.seeds:
+                    specs.append(("classical", shown, run["seed"], tuple(sorted(run["best_params"].items()))))
     for sd in args.seeds:
         if (args.ppo_dir / f"ppo_seed{sd}.zip").exists():
             specs.append(("ppo", "PPO (tracking reward)", sd, str(args.ppo_dir)))

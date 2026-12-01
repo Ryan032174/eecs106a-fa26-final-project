@@ -28,3 +28,22 @@ def test_servo_knobs_change_the_response():
     late = first_motion(dataclasses.replace(PlantParams(), servo_delay_steps=6))
     assert slow[10] < nominal[10]                                   # longer time constant: slower rise
     assert np.argmax(late > 1e-4) > np.argmax(nominal > 1e-4)       # longer delay: later start
+
+
+def test_refined_row_builds_the_refined_controller():
+    """The extra (refined) row is built by the factory from its own gains, under its own name."""
+    import importlib.util
+    import json
+    import pathlib
+    root = pathlib.Path(__file__).resolve().parent.parent
+    spec = importlib.util.spec_from_file_location("robustness_sweep", root / "scripts/robustness_sweep.py")
+    rs = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(rs)
+    path, src, shown = rs.EXTRA_CLASSICAL[0]
+    assert rs.factory_name(shown) == src and rs.factory_name(src) == src
+    if not (root / path).exists():
+        return
+    params = json.loads((root / path).read_text())["controllers"][src][0]["best_params"]
+    for factor, level in (("noise", 1), ("rate", 0.5)):
+        ctrl = rs._controller(("classical", shown, 0, dict(params)), factor, level)
+        assert ctrl.name.startswith("PID+ModelFF")
