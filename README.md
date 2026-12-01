@@ -234,7 +234,7 @@ recovers completed returns of `-10000 * episode_cost`. All benchmark controllers
 share failure guards; failure padding prevents avoiding future penalties by
 ending an episode early. See the protocol for bounds, units and run commands.
 
-## Current results (simulation, frozen Nov 26; PPO additions Nov 29)
+## Current results (simulation, frozen Nov 26; RL additions Nov 29 - Dec 1; robustness sweep Nov 30)
 
 Protocol: every controller tuned to convergence on the same 6 randomized plants per tuning
 seed (3 seeds) under the shared objective (stream cost + MPC-constraint penalty 1000 + failure
@@ -257,6 +257,7 @@ the mean over held-out plants, **L2 RMSE of the tool position** (mm) and RMS ori
 | PID-type, raw reference | 0.39-0.72 | FAIL |
 | PPO residual on PID+ModelFF (feasible ref) | 0.52 | 2.66 mm |
 | PPO, tracking reward (Nov 29, 1M steps) | 1.38 (+2 kg: 3.19, no failure) | FAIL (5.1-7.5 mm, 3.7-4.7 deg below full speed); breaks the speed/acceleration limits on all 3 seeds; +2 kg: FAIL at 3 of 4 speeds |
+| SAC, tracking reward (Nov 30, 1M steps, 3 seeds) | 10.38 (+2 kg: 10.21, no failure); later checkpoints break the acceleration limit, so selection on the shared objective keeps early ones | not run |
 | PPO, shaped reward | 6.58 (+2 kg: FAIL) | FAIL (27.5 mm at 0.25x) |
 | PPO, shaped reward, 10M steps (1 seed, Nov 28) | | 17.4 mm, 7.9 deg, no failure but limit violations; +2 kg: FAIL at 3 of 4 speeds |
 
@@ -268,6 +269,24 @@ the mean over held-out plants, **L2 RMSE of the tool position** (mm) and RMS ori
 | NMPC | 0.37 | 0.88 |
 | PID+FF / PID+g / CTC (feasible ref) | 0.53-0.56 | 0.70-0.73 |
 | PID+FF / PID+g / CTC (raw reference) | 0.49-0.54 | FAIL |
+| PPO on torques (t1, Dec 1): torque = nominal inverse dynamics of the reference + learned correction (up to 30 / 5.6 N m); tracking reward, 3M steps, 3 seeds | 2.57 (+2 kg: 3.03, no failure) | not run |
+| PPO with PD-target actions (t2, Dec 1): fixed PD around the reference + the same feedforward, the policy shifts the PD target; partly model-based; 1M steps, 3 seeds | 1.23 (+2 kg: 2.16, no failure) | not run |
+
+**Robustness sweep (figure-8, 1.0x, velocity interface; no retuning or retraining; 3 held-out plants x 3 seeds):**
+one factor changed at a time, everything else nominal. L2 position RMSE (mm); full table and figure:
+`results/figures/robustness_sweep.md` / `.png` (`python scripts/robustness_sweep.py`).
+
+| Controller | nominal | servo time constant x2 | servo delay 12 ms (nominal 4) | link mass and inertia x1.2 | unmodeled payload 3 kg | sensor noise x100 | control rate x0.25 |
+|---|---|---|---|---|---|---|---|
+| MPC (feasible ref) | **0.23** | 0.71 | 3.19 | 0.32 | 0.49 | 0.64 | 1.08 |
+| NMPC | 0.46 | 0.63 | 4.64 | 0.44 | 0.44 | 0.79 | 1.45 |
+| PID+ModelFF refined (feasible ref) | 0.57 | **0.40** | 1.30 | 0.55 | 0.50 | 0.64 | 0.48 |
+| PID+ModelFF (feasible ref), frozen | 0.54 | FAIL | FAIL | 0.54 | FAIL | 0.82 | 0.50 |
+| PID+g (feasible ref) | 0.46 | 1.95 | **0.57** | 0.50 | 0.81 | 1.25 | FAIL |
+| VelPID+FF (feasible ref) | 0.74 | 12.26 | 16.24 | 0.85 | 12.13 | 0.97 | 0.89 |
+| PPO residual (on frozen PID+ModelFF) | 0.51 | FAIL | 0.48 | 0.49 | 0.62 | 0.82 | (trained rate only) |
+| PPO, tracking reward | 1.39 | 8.96 | 2.51 | 2.41 | 7.84 | 1.64 | (trained rate only) |
+| SAC, tracking reward | 10.31 | 15.03 (FAIL at x0.5) | 10.12 | 10.00 | 13.42 | 10.26 | (trained rate only) |
 
 **Findings**
 
@@ -291,6 +310,18 @@ the mean over held-out plants, **L2 RMSE of the tool position** (mm) and RMS ori
   reward down by ~10 % per violation and pulls toward the raw IK reference, which is
   infeasible there. A reward that works on one task did not transfer; the model-based
   controllers used the same setup on both.
+* **Torque-level RL learns, but stays behind.** With the reference's inverse-dynamics feedforward
+  given to it (as CTC has), PPO learns to close the loop on torques: 2.57 mm on the figure-8 at
+  1.0x, no failures, also with +2 kg, with a 3M-step budget (short pilots still failed the
+  path). Letting it move the target of a fixed PD instead gives 1.23 mm in 1M steps. Both stay
+  behind the tuned torque controllers (MPC 0.22, NMPC 0.37, PID/CTC 0.53-0.56 mm).
+* **Robustness depends on structure, not on learned vs model-based.** With the servo twice as
+  slow, PPO's error grows 6x and the residual fails, while MPC, NMPC and the refined PID+ModelFF
+  stay under 0.8 mm. Unmodeled delay hurts the predictive controllers most (MPC 0.23 -> 3.19 mm,
+  NMPC 0.46 -> 4.64 mm at 12 ms) and PID+g least (0.57 mm). The frozen PID+ModelFF fails under
+  servo lag, delay and 3 kg; with anti-windup (refined) it never fails, so that fragility was
+  integrator windup. RL was trained with randomized payload, gripper and friction but not servo
+  dynamics; the classical gains were tuned at the nominal servo, so neither side saw these changes.
 * With an unmodeled +2 kg payload, MPC (feasible ref) stays under 1 mm everywhere. Tuned CTC
   fails on one seed (its tuner chose a very large integral limit); reported as found, the
   protocol was frozen before this test was looked at.
@@ -335,7 +366,7 @@ PolyScope 5.23+ (version on the pendant still to be checked).
 | 4 | May every hardware controller use `forward_velocity_controller` (as in Lab 7)? | Our whole hardware path assumes it | likely yes (Lab 7 uses it); confirm |
 | 5 | Is 1 rad/s a class rule or only Lab 7's choice? | Our tasks need up to 2 rad/s at full speed | answered: Lab 7's own choice (`max_speed = 1`), not a robot limit; we keep 1 rad/s until staff confirm otherwise |
 | 6 | What does the wrist-camera mount weigh? | Missing tool mass in the model | open |
-| 7 | Is a torque-mode comparison in simulation only enough, with velocity mode on hardware? | Scope | TA asked for torque in sim; assumed yes |
+| 7 | Is a torque-mode comparison in simulation only enough, with velocity mode on hardware? | Scope | TA asked for torque in sim, also on the learned side (Nov 30): done, PPO on torques (t1, t2) above; hardware stays velocity |
 | 8 | On the wrist task, is a feasible re-planned joint reference the right "properly applied" baseline for joint-space controllers? | Fairness of the headline NMPC result | implemented as extra controllers; confirm with TA |
 | 9 | Is the wrist-singularity task the kind of "hard task" wanted, or also a contact or disturbance task? | Scope | open |
 | 10 | Which controllers must run on hardware: all, or the best classical plus the best RL? | Lab time | open |
@@ -359,7 +390,7 @@ PolyScope 5.23+ (version on the pendant still to be checked).
 * The velocity-servo model (50 rad/s, 4 ms, 40 rad/s^2) is a placeholder until step tests.
 * The constraint penalty (1000 per violated joint limit per 20 ms) dominates the tracking cost; every velocity controller therefore runs behind the same servo limiter MPC enforces (`controllers/limiter.py`, decided Nov 25).
 * Hardware: `docs/HARDWARE_KIT.md` (NumPy policy export, node support for every controller, `scripts/hw_rehearse.py`). Nothing has run on the arm yet.
-* PPO trains on the velocity interface only (circle, figure-8 or wrist; position or pose cost); no torque-mode RL env yet.
+* Torque-mode RL (PPO `--interface t1` / `t2`) is trained and evaluated on the figure-8 only; SAC is velocity-only. The hardware node refuses torque policies.
 * Units of `/joint_states` effort are unverified (probably motor current).
 * `hw_record.py` and `hw_step_test.py` have not yet run on the real ROS setup: start with `--dry-run`.
 
