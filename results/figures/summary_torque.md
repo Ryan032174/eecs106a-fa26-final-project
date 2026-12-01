@@ -13,6 +13,8 @@
 | PID+g | 0.19 | 0.32 | 0.42 | 0.50 |
 | PID+g (feasible ref) | 0.21 | 0.33 | 0.43 | 0.56 |
 | MPC (feasible ref) | 0.13 | 0.16 | 0.18 | 0.22 |
+| PPO (tracking reward) | 1.31 | 1.28 | 1.84 | 2.57 |
+| PPO (PD-target actions) | 0.93 | 0.94 | 0.97 | 1.23 |
 
 ## figure8: unmodeled +2 kg payload (out of distribution)
 
@@ -27,6 +29,8 @@
 | PID+g | 0.37 | 0.52 | 0.60 | 0.72 |
 | PID+g (feasible ref) | 0.43 | 0.57 | 0.66 | 0.80 |
 | MPC (feasible ref) | 0.21 | 0.27 | 0.33 | 0.42 |
+| PPO (tracking reward) | 1.36 | 1.50 | 2.06 | 3.03 |
+| PPO (PD-target actions) | 1.20 | 1.19 | 1.66 | 2.16 |
 
 ## wrist: held-out randomized plants
 
