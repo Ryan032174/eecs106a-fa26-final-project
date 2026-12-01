@@ -57,6 +57,7 @@ FILES = {
     "scripts/make_figures.py": ("Presentation figures and summary tables", ["main", "load_metrics"]),
     "scripts/record.py": ("Record controller rollouts as GIF/MP4", ["main", "render_rollout"]),
     "scripts/robustness_sweep.py": ("Evaluation-only robustness sweep", ["main", "run_job", "plant_for"]),
+    "scripts/make_heatmaps.py": ("Heatmap summaries for slides", ["main", "results_heatmap", "robustness_heatmap"]),
     "scripts/export_policy.py": ("Export a trained PPO policy to a NumPy .npz", ["main", "actor_layers"]),
     "scripts/hw_rehearse.py": ("Rehearse a hardware run in simulation", ["main", "rehearse"]),
     "scripts/view.py": ("Watch a tuned controller track a task in the MuJoCo 3D viewer", ["main", "simulate", "add_path"]),
