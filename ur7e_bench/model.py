@@ -82,6 +82,11 @@ class PlantParams:
     )
     armature_scale: float = 1.0
     link_mass_scale: float = 1.0
+    # Velocity-servo deviations from nominal, for robustness sweeps only (training and the frozen
+    # benchmark use the defaults): bandwidth x scale (time constant / scale) and transport delay
+    # in 2 ms stream steps (None = env.SERVO_DELAY_STEPS).
+    servo_bandwidth_scale: float = 1.0
+    servo_delay_steps: int | None = None
 
 
 NOMINAL = PlantParams(

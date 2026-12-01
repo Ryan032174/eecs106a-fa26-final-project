@@ -113,6 +113,10 @@ class UREnv:
         self.noise = sensor_noise_std
         self.rng = np.random.default_rng(seed)
         self._cmd_queue: list[np.ndarray] = []
+        p = self.plant_params
+        self._servo_bw = SERVO_BANDWIDTH * getattr(p, "servo_bandwidth_scale", 1.0)
+        d = getattr(p, "servo_delay_steps", None)
+        self._servo_delay = SERVO_DELAY_STEPS if d is None else int(d)
 
     # -- what the real UR does under direct_torque: add gravity from its model
     def _gravity_comp(self, q: np.ndarray) -> np.ndarray:
@@ -133,8 +137,8 @@ class UREnv:
         """Total joint torque produced by the modelled UR velocity servo."""
         qd_cmd = np.clip(qd_cmd, -VELOCITY_CMD_LIMIT, VELOCITY_CMD_LIMIT)
         self._cmd_queue.append(qd_cmd)
-        delayed = self._cmd_queue.pop(0) if len(self._cmd_queue) > SERVO_DELAY_STEPS else np.zeros(6)
-        a = np.clip(SERVO_BANDWIDTH * (delayed - qd), -SERVO_ACC_LIMIT, SERVO_ACC_LIMIT)
+        delayed = self._cmd_queue.pop(0) if len(self._cmd_queue) > self._servo_delay else np.zeros(6)
+        a = np.clip(self._servo_bw * (delayed - qd), -SERVO_ACC_LIMIT, SERVO_ACC_LIMIT)
         self._nom_d.qpos[:] = q
         self._nom_d.qvel[:] = qd
         self._nom_d.qacc[:] = a
