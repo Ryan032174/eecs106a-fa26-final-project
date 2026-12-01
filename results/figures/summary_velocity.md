@@ -13,9 +13,11 @@
 | NMPC | 0.16 | 0.29 | 0.38 | 0.46 |
 | PID+ModelFF | 0.17 | 0.31 | 0.42 | 0.53 |
 | PID+ModelFF (feasible ref) | 0.18 | 0.31 | 0.43 | 0.54 |
+| PID+ModelFF refined (feasible ref) | 0.16 | 0.30 | 0.43 | 0.57 |
 | PPO | 3.98 | 4.94 | 5.42 | 6.58 |
-| PPO residual | 0.16 | 0.29 | 0.40 | 0.52 |
 | PPO (tracking reward) | 0.97 | 0.98 | 1.14 | 1.38 |
+| PPO residual | 0.16 | 0.29 | 0.40 | 0.52 |
+| SAC (tracking reward) | 5.03 | 5.90 | 7.36 | 10.38 |
 
 ## figure8: unmodeled +2 kg payload (out of distribution)
 
@@ -30,9 +32,11 @@
 | NMPC | 0.18 | 0.30 | 0.37 | 0.44 |
 | PID+ModelFF | 0.26 | 0.42 | 0.52 | 0.58 |
 | PID+ModelFF (feasible ref) | FAIL | 0.42 | 0.51 | 0.57 |
+| PID+ModelFF refined (feasible ref) | 0.19 | 0.30 | 0.41 | 0.53 |
 | PPO | 4.50 | 5.93 | 6.55 | 9.00 |
-| PPO residual | 0.18 | 0.30 | 0.40 | 0.49 |
 | PPO (tracking reward) | 1.05 | 1.19 | 1.57 | 3.19 |
+| PPO residual | 0.18 | 0.30 | 0.40 | 0.49 |
+| SAC (tracking reward) | 4.95 | 5.83 | 7.70 | 10.21 |
 
 ## wrist: held-out randomized plants
 
@@ -75,9 +79,10 @@
 | NMPC | 0.09 | 0.14 | 0.30 | 0.62 |
 | PID+ModelFF | 0.82 | 0.81 | 7.67 | FAIL |
 | PID+ModelFF (feasible ref) | 0.22 | 0.31 | 1.92 | 2.77 |
+| PID+ModelFF refined (feasible ref) | 0.22 | 0.26 | 1.75 | 2.57 |
 | PPO | 27.54 | 28.11 | 29.02 | FAIL |
-| PPO residual | 0.31 | 0.45 | 1.81 | 2.66 |
 | PPO (tracking reward) | 5.09 | 5.39 | 7.48 | FAIL |
+| PPO residual | 0.31 | 0.45 | 1.81 | 2.66 |
 
 ## wrist, pose cost: unmodeled +2 kg payload (out of distribution)
 
@@ -92,6 +97,7 @@
 | NMPC | 0.20 | 0.28 | 0.41 | 0.73 |
 | PID+ModelFF | 1.72 | 1.69 | 8.04 | FAIL |
 | PID+ModelFF (feasible ref) | 0.67 | 0.73 | 2.60 | 3.70 |
+| PID+ModelFF refined (feasible ref) | 0.46 | 0.53 | 2.13 | 3.13 |
 | PPO | 37.51 | 41.47 | 42.50 | FAIL |
-| PPO residual | 0.72 | 0.79 | 2.48 | 3.59 |
 | PPO (tracking reward) | FAIL | 17.75 | FAIL | FAIL |
+| PPO residual | 0.72 | 0.79 | 2.48 | 3.59 |
