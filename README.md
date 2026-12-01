@@ -252,6 +252,7 @@ the mean over held-out plants, **L2 RMSE of the tool position** (mm) and RMS ori
 | MPC (raw IK reference) | 0.33 | 15.4 mm, 5.8 deg |
 | PID+g (feasible ref) | 0.45 | 3.55 mm |
 | PID+ModelFF (feasible ref) | 0.54 | 2.77 mm |
+| PID+ModelFF refined (feasible ref): Mihir's anti-windup + disturbance feedforward, same tuner, protocol and held-out plants (`results/v2/`) | 0.57 (+2 kg: 0.53; fixes the frozen row's +2 kg FAIL at 0.25x) | 2.57 mm, 2.06 deg (+2 kg: 3.13 vs 3.70) |
 | VelPID+FF (feasible ref) | 0.73 | 4.40 mm |
 | PID-type, raw reference | 0.39-0.72 | FAIL |
 | PPO residual on PID+ModelFF (feasible ref) | 0.52 | 2.66 mm |

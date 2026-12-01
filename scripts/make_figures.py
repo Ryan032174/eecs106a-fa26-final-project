@@ -10,7 +10,9 @@ results/figures/:
 * ppo_learning.png           PPO validation error during training (median over seeds per setup),
                              with the classical level
 Later PPO evaluations saved as results/metrics_<mode><sfx>_tracking.csv add a
-"PPO (tracking reward)" row (EXTRA_PPO); the frozen metrics files are only read.
+"PPO (tracking reward)" row (EXTRA_PPO); later classical evaluations in their own folder
+(EXTRA_FILES, e.g. results/v2/ for the refined PID+ModelFF) add a row next to their controller.
+The frozen metrics files are only read.
 * summary_<mode>.md          the numbers behind the figures (median over tuning seeds)
 
     python scripts/make_figures.py                 # speed 1.0 headline, 0.75 robustness
@@ -44,6 +46,10 @@ TASK_FILES = [("figure8", ""), ("wrist", "_wrist"), ("wrist, pose cost", "_wrist
 EXTRA_PPO = [("_tracking", "PPO", "PPO (tracking reward)"),
              ("_pdtarget", "PPO", "PPO (PD-target actions)"),
              ("_sac_tracking", "SAC", "SAC (tracking reward)")]
+# Later classical evaluations in their own folder (path relative to results/, {mode}/{sfx} filled in):
+# only the named controller's rows are merged in, under the shown name, right after that controller.
+# (path template, controller name in that file, name shown in the figures)
+EXTRA_FILES = [("v2/metrics_{mode}{sfx}.csv", "PID+ModelFF (feasible ref)", "PID+ModelFF refined (feasible ref)")]
 
 # colours: validated categorical palette (dataviz reference instance), fixed order
 FAMILY = {"PID-type": "#2a78d6", "model-based": "#1baf7a", "RL": "#eb6834"}
@@ -55,6 +61,8 @@ PID_TYPE = ("VelPID+FF", "PID+g", "PID+FF")
 COLOR = {"VelPID+FF": "#2a78d6", "PID+FF": "#2a78d6", "PID+g": "#eb6834", "PID+ModelFF": "#eda100",
          "CTC": "#eda100", "MPC": "#1baf7a", "NMPC": "#6250d6", "PPO": "#e34948",
          "PPO residual": "#e87ba4", "PPO (tracking reward)": "#008300",
+         # Mihir's refined PID+ModelFF: same colour as PID+ModelFF, dotted line / square markers
+         "PID+ModelFF refined": "#eda100",
          # torque-only (no residual there) and velocity-only rows reuse colours free in their figures
          "PPO (PD-target actions)": "#e87ba4", "SAC (tracking reward)": "#5b5b5b"}
 
@@ -109,7 +117,10 @@ def load_metrics(path: pathlib.Path, extras=()):
                     ctrl = rename
                 key = (row["scenario"], ctrl, float(row["speed"]))
                 if ctrl not in order:
-                    order.append(ctrl)
+                    if rename is not None and only in order:   # show it next to its source controller
+                        order.insert(order.index(only) + 1, ctrl)
+                    else:
+                        order.append(ctrl)
                 acc[key][row["tuning_seed"]].append(np.nan if is_failed(row) else float(row["ee_rmse_mm"]))
     out = {k: np.array([np.mean(v) for v in seeds.values()]) for k, seeds in acc.items()}
     return out, order
@@ -189,7 +200,8 @@ def speed_plot(mode, task, sfx, data, order, out):
         v = np.array([median_or_fail(data.get((HELDOUT, c, s))) for s in speeds])
         col = color_of(c)
         raw = c + " (feasible ref)" in order    # raw-reference twin of a feasible-ref controller
-        ax.plot(speeds, v, "--o" if raw else "-o", color=col, lw=2, ms=4.5, label=c)
+        fmt = "--o" if raw else (":s" if "refined" in c else "-o")
+        ax.plot(speeds, v, fmt, color=col, lw=2, ms=4.5, label=c)
         fails = [s for s, x in zip(speeds, v) if not np.isfinite(x)]
         if fails:
             ax.plot(fails, [top] * len(fails), "x", color=col, ms=8, mew=2)
@@ -377,7 +389,9 @@ def main():
         for task, sfx in TASK_FILES:
             path = RESULTS / f"metrics_{mode}{sfx}.csv"
             if path.exists():
-                tables[task] = load_metrics(path, [(RESULTS / f"metrics_{mode}{sfx}{x}.csv", c, n) for x, c, n in EXTRA_PPO])
+                extras = [(RESULTS / f"metrics_{mode}{sfx}{x}.csv", c, n) for x, c, n in EXTRA_PPO]
+                extras += [(RESULTS / t.format(mode=mode, sfx=sfx), c, n) for t, c, n in EXTRA_FILES]
+                tables[task] = load_metrics(path, extras)
         if not tables:
             continue
         if mode == "velocity":
