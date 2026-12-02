@@ -257,7 +257,7 @@ the mean over held-out plants, **L2 RMSE of the tool position** (mm) and RMS ori
 | PID-type, raw reference | 0.39-0.72 | FAIL |
 | PPO residual on PID+ModelFF (feasible ref) | 0.52 | 2.66 mm |
 | PPO, tracking reward (Nov 29, 1M steps) | 1.38 (+2 kg: 3.19, no failure) | FAIL (5.1-7.5 mm, 3.7-4.7 deg below full speed); breaks the speed/acceleration limits on all 3 seeds; +2 kg: FAIL at 3 of 4 speeds |
-| SAC, tracking reward (Nov 30, 1M steps, 3 seeds) | 10.38 (+2 kg: 10.21, no failure); later checkpoints break the acceleration limit, so selection on the shared objective keeps early ones | not run |
+| SAC, tracking reward (Nov 30, 1M steps, 3 seeds) | 10.38 (+2 kg: 10.21, no failure); later checkpoints break the acceleration limit, so selection on the shared objective keeps early ones | 14.17 mm, 5.3 deg (+2 kg: 18.29), no failure but about 60 joint-speed-limit violations per run at 1.0x (39 at 0.75x, none at 0.5x and below) |
 | PPO, shaped reward | 6.58 (+2 kg: FAIL) | FAIL (27.5 mm at 0.25x) |
 | PPO, shaped reward, 10M steps (1 seed, Nov 28) | | 17.4 mm, 7.9 deg, no failure but limit violations; +2 kg: FAIL at 3 of 4 speeds |
 
@@ -269,8 +269,8 @@ the mean over held-out plants, **L2 RMSE of the tool position** (mm) and RMS ori
 | NMPC | 0.37 | 0.88 |
 | PID+FF / PID+g / CTC (feasible ref) | 0.53-0.56 | 0.70-0.73 |
 | PID+FF / PID+g / CTC (raw reference) | 0.49-0.54 | FAIL |
-| PPO on torques (t1, Dec 1): torque = nominal inverse dynamics of the reference + learned correction (up to 30 / 5.6 N m); tracking reward, 3M steps, 3 seeds | 2.57 (+2 kg: 3.03, no failure) | not run |
-| PPO with PD-target actions (t2, Dec 1): fixed PD around the reference + the same feedforward, the policy shifts the PD target; partly model-based; 1M steps, 3 seeds | 1.23 (+2 kg: 2.16, no failure) | not run |
+| PPO on torques (t1, Dec 1): torque = nominal inverse dynamics of the reference + learned correction (up to 30 / 5.6 N m); tracking reward, 3M steps, 3 seeds | 2.57 (+2 kg: 3.03, no failure) | FAIL from 0.75x (joint speed limit); 2.16 / 3.86 mm at 0.25 / 0.5x |
+| PPO with PD-target actions (t2, Dec 1): fixed PD around the reference + the same feedforward, the policy shifts the PD target; partly model-based; 1M steps, 3 seeds | 1.23 (+2 kg: 2.16, no failure) | FAIL from 0.75x (joint speed limit); 2.10 / 3.04 mm at 0.25 / 0.5x |
 
 **Robustness sweep (figure-8, 1.0x, velocity interface; no retuning or retraining; 3 held-out plants x 3 seeds):**
 one factor changed at a time, everything else nominal. L2 position RMSE (mm); full table and figure:
@@ -314,7 +314,11 @@ one factor changed at a time, everything else nominal. L2 position RMSE (mm); fu
   given to it (as CTC has), PPO learns to close the loop on torques: 2.57 mm on the figure-8 at
   1.0x, no failures, also with +2 kg, with a 3M-step budget (short pilots still failed the
   path). Letting it move the target of a fixed PD instead gives 1.23 mm in 1M steps. Both stay
-  behind the tuned torque controllers (MPC 0.22, NMPC 0.37, PID/CTC 0.53-0.56 mm).
+  behind the tuned torque controllers (MPC 0.22, NMPC 0.37, PID/CTC 0.53-0.56 mm). On the wrist
+  task both fail from 0.75x on the joint speed limit: like velocity PPO they follow the raw joint
+  reference (1.7x the speed limit at 1.0x), while MPC on a feasible plan stays at 0.62 mm
+  and PID/CTC at 0.70-0.73 mm. SAC on the wrist task completes the path at 1.0x (14 mm) only by breaking the
+  joint speed limit about 60 times per run.
 * **Robustness depends on structure, not on learned vs model-based.** With the servo twice as
   slow, PPO's error grows 6x and the residual fails, while MPC, NMPC and the refined PID+ModelFF
   stay under 0.8 mm. Unmodeled delay hurts the predictive controllers most (MPC 0.23 -> 3.19 mm,
@@ -390,7 +394,7 @@ PolyScope 5.23+ (version on the pendant still to be checked).
 * The velocity-servo model (50 rad/s, 4 ms, 40 rad/s^2) is a placeholder until step tests.
 * The constraint penalty (1000 per violated joint limit per 20 ms) dominates the tracking cost; every velocity controller therefore runs behind the same servo limiter MPC enforces (`controllers/limiter.py`, decided Nov 25).
 * Hardware: `docs/HARDWARE_KIT.md` (NumPy policy export, node support for every controller, `scripts/hw_rehearse.py`). Nothing has run on the arm yet.
-* Torque-mode RL (PPO `--interface t1` / `t2`) is trained and evaluated on the figure-8 only; SAC is velocity-only. The hardware node refuses torque policies.
+* Torque-mode RL (PPO `--interface t1` / `t2`) and SAC are trained and evaluated on the figure-8 and the wrist task (pose cost); SAC is velocity-only. RL follows the raw joint reference (no feasible re-planning for RL). The hardware node refuses torque policies.
 * Units of `/joint_states` effort are unverified (probably motor current).
 * `hw_record.py` and `hw_step_test.py` have not yet run on the real ROS setup: start with `--dry-run`.
 
