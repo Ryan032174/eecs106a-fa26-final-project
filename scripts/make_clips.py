@@ -2,7 +2,7 @@
 
 Each clip shows the reference path (green) and the tool's path (red, deviation magnified so
 sub-millimetre errors are visible; the caption always gives the true L2 error), one panel per
-controller, plus a still frame for the slide thumbnail. Clips that need a learned policy are
+controller (errors drawn 10x everywhere, so clips compare), plus a still frame for the slide thumbnail. Clips that need a learned policy are
 skipped (with a note) when its folder is missing, so the classical ones always render.
 
     python scripts/make_clips.py                 # all clips
@@ -24,25 +24,27 @@ CLIPS = {
     "figure8_velocity": (
         "figure-8 at full speed: MPC, PID+g and PPO (tracking reward), velocity interface",
         ["--controllers", "MPC (feasible ref)", "PID+g (feasible ref)", "PPO", "--task", "figure8",
-         "--magnify", "25"],
+         "--magnify", "10", "--labels", "MPC", "PID + gravity comp.", "PPO"],
         "results/ppo_tracking_figure8"),
     "figure8_payload": (
         "figure-8 with an unmodeled +2 kg payload: MPC vs PPO (tracking reward)",
-        ["--controllers", "MPC (feasible ref)", "PPO", "--task", "figure8", "--payload", "2", "--magnify", "25"],
+        ["--controllers", "MPC (feasible ref)", "PPO", "--task", "figure8", "--payload", "2", "--magnify", "10",
+         "--labels", "MPC, +2 kg", "PPO, +2 kg"],
         "results/ppo_tracking_figure8"),
     "wrist_reference": (
         "wrist task: the same MPC on the raw joint reference vs on a feasible re-planned one",
-        ["--controllers", "MPC", "MPC (feasible ref)", "--task", "wrist", "--cost", "pose", "--magnify", "5"],
+        ["--controllers", "MPC", "MPC (feasible ref)", "--task", "wrist", "--cost", "pose", "--magnify", "10",
+         "--labels", "raw reference", "speed-feasible reference"],
         None),
     "figure8_torque": (
         "figure-8 on the torque interface: CTC and MPC vs PPO on torques (t1)",
         ["--mode", "torque", "--controllers", "CTC (feasible ref)", "MPC (feasible ref)", "PPO", "--task", "figure8",
-         "--magnify", "25"],
+         "--magnify", "10", "--labels", "computed torque", "MPC", "RL torques"],
         "results/ppo_torque_t1_figure8"),
     "wrist_torque": (
         "wrist task on the torque interface: MPC vs PPO on torques (t1), which stops at the joint speed limit",
         ["--mode", "torque", "--controllers", "MPC (feasible ref)", "PPO", "--task", "wrist", "--cost", "pose",
-         "--magnify", "5"],
+         "--magnify", "10", "--labels", "MPC", "RL torques"],
         "results/ppo_torque_t1_wrist_pose"),
 }
 COMMON = ["--width", "640", "--height", "600", "--still", "0.8"]

@@ -393,7 +393,7 @@ PolyScope 5.23+ (version on the pendant still to be checked).
 * The simulator streams commands at 500 Hz with a pi rad/s cap; the course path is about 100 Hz from Python with a 1 rad/s cap.
 * The velocity-servo model (50 rad/s, 4 ms, 40 rad/s^2) is a placeholder until step tests.
 * The constraint penalty (1000 per violated joint limit per 20 ms) dominates the tracking cost; every velocity controller therefore runs behind the same servo limiter MPC enforces (`controllers/limiter.py`, decided Nov 25).
-* Hardware: `docs/HARDWARE_KIT.md` (NumPy policy export, node support for every controller, `scripts/hw_rehearse.py`). Nothing has run on the arm yet.
+* Hardware: `docs/HARDWARE_KIT.md` (NumPy policy export, node support for every controller, `scripts/hw_rehearse.py`). Dry runs on the lab arm (Nov 29): node loop 10 ms median; no closed-loop tracking result is in the repo yet.
 * Torque-mode RL (PPO `--interface t1` / `t2`) and SAC are trained and evaluated on the figure-8 and the wrist task (pose cost); SAC is velocity-only. RL follows the raw joint reference (no feasible re-planning for RL). The hardware node refuses torque policies.
 * Units of `/joint_states` effort are unverified (probably motor current).
 * `hw_record.py` and `hw_step_test.py` have not yet run on the real ROS setup: start with `--dry-run`.

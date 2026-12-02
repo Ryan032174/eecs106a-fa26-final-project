@@ -106,14 +106,31 @@ def render_rollout(env, r, width, height, fps, magnify, slowmo, cam=None):
     return frames, idx
 
 
-def caption(img, lines):
-    from PIL import Image, ImageDraw, ImageFont
+def _font(size):
+    from PIL import ImageFont
+    for name in ("arial.ttf", "DejaVuSans.ttf", "LiberationSans-Regular.ttf"):
+        try:
+            return ImageFont.truetype(name, size)
+        except OSError:
+            pass
+    try:
+        return ImageFont.load_default(size=size)
+    except TypeError:          # Pillow < 10.1
+        return ImageFont.load_default()
+
+
+def caption(img, lines, label=None):
+    """Small caption lines top-left; an optional big panel label (readable on a projector) at the bottom."""
+    from PIL import Image, ImageDraw
     im = Image.fromarray(img)
     draw = ImageDraw.Draw(im)
-    try:
-        font = ImageFont.truetype("arial.ttf", max(14, im.height // 28))
-    except OSError:
-        font = ImageFont.load_default()
+    font = _font(max(14, im.height // 28))
+    if label:
+        big = _font(max(20, im.height // 13))
+        bb = draw.textbbox((0, 0), label, font=big)
+        x, yb = (im.width - (bb[2] - bb[0])) // 2, im.height - (bb[3] - bb[1]) - im.height // 20
+        draw.text((x + 2, yb + 2), label, fill=(0, 0, 0), font=big)
+        draw.text((x, yb), label, fill=(250, 250, 248), font=big)
     y = 8
     for text in lines:
         draw.text((11, y + 1), text, fill=(0, 0, 0), font=font)
@@ -144,6 +161,7 @@ def main():
     ap.add_argument("--elevation", type=float, help="camera elevation, deg")
     ap.add_argument("--distance", type=float, help="camera distance, m")
     ap.add_argument("--out", help="file name without extension (default from the settings)")
+    ap.add_argument("--labels", nargs="+", help="big panel labels, one per controller (e.g. 'raw reference')")
     ap.add_argument("--still", type=float, default=None, metavar="FRACTION",
                     help="also save one frame as a PNG, at this fraction of the clip (e.g. 0.8)")
     args = ap.parse_args()
@@ -177,7 +195,8 @@ def main():
         tilt = tilt_deg(r)
         live = (lambda k, e=err_mm, a=tilt: f"error (L2) {e[k]:.2f} mm, tilt {a[k]:.2f} deg") if tilt is not None \
             else (lambda k, e=err_mm: f"error (L2) {e[k]:.2f} mm")
-        frames = [caption(f, [title, live(k), status]) for f, k in zip(frames, idx)]
+        label = args.labels[len(panels)] if args.labels and len(panels) < len(args.labels) else None
+        frames = [caption(f, [title, live(k), status], label) for f, k in zip(frames, idx)]
         panels.append(frames)
 
     n = max(len(p) for p in panels)

@@ -66,6 +66,28 @@ SWEEP_COLS = [("servo_tau", 1.0, "nominal"), ("servo_tau", 2.0, "servo time\ncon
               ("noise", 100, "sensor noise\nx100"), ("rate", 0.25, "control rate\nx0.25")]
 
 
+def violations(path, extras, rates=None):
+    """{(scenario, controller, speed): mean joint speed + acceleration limit violations per episode}
+    (velocity interface only; the torque files have no constraint columns). Fills rates[controller]
+    with its decision rate (Hz) when a dict is given."""
+    acc = {}
+    for src, only, rename in [(path, None, None)] + [(p, c, n) for p, c, n in extras if p.exists()]:
+        with open(src, newline="") as f:
+            for row in csv.DictReader(f):
+                ctrl = row["controller"]
+                if rename is not None:
+                    if ctrl != only:
+                        continue
+                    ctrl = rename
+                if rates is not None and row.get("rate_hz"):
+                    rates.setdefault(ctrl, float(row["rate_hz"]))
+                if "speed_constraint_count" not in row:
+                    continue
+                n = float(row["speed_constraint_count"] or 0) + float(row["acceleration_constraint_count"] or 0)
+                acc.setdefault((row["scenario"], ctrl, float(row["speed"])), []).append(n)
+    return {k: float(np.mean(v)) for k, v in acc.items()}
+
+
 def _cmap():
     from matplotlib.colors import LinearSegmentedColormap
     return LinearSegmentedColormap.from_list("seq_blue", RAMP)
@@ -121,13 +143,14 @@ def draw(values, texts, rows, cols, norm, title, cbar_label, path, col_w=2.3):
 
 def results_heatmap(mode, out):
     from matplotlib.colors import LogNorm
-    tables = {}
+    tables, viol, rates = {}, {}, {}
     for task, sfx in TASKS:
         path = RESULTS / f"metrics_{mode}{sfx}.csv"
         if path.exists():
             extras = [(RESULTS / f"metrics_{mode}{sfx}{x}.csv", c, n) for x, c, n in mf.EXTRA_PPO]
             extras += [(RESULTS / t.format(mode=mode, sfx=sfx), c, n) for t, c, n in mf.EXTRA_FILES]
             tables[task] = mf.load_metrics(path, extras)[0]
+            viol[task] = violations(path, extras, rates)
     if not tables:
         return None
     cols, keys = [], []
@@ -148,11 +171,13 @@ def results_heatmap(mode, out):
                 vrow.append(np.inf); trow.append(None)
                 continue
             v = mf.median_or_fail(a)
-            vrow.append(v); trow.append("FAIL" if not np.isfinite(v) else f"{v:.2f}")
+            nv = viol.get(task, {}).get((scen, r, 1.0), 0.0)
+            mark = f"\n({nv:.0f} limit violation{'s' if round(nv) != 1 else ''}/run)" if nv >= 1 else ""
+            vrow.append(v); trow.append("FAIL" if not np.isfinite(v) else f"{v:.2f}{mark}")
         vals.append(vrow); texts.append(trow)
     finite = [v for row in vals for v in row if np.isfinite(v)]
     norm = LogNorm(vmin=min(finite), vmax=max(finite))
-    labels = [LABELS.get((mode, r), r) for r in rows]
+    labels = [LABELS.get((mode, r), r) + (f"  ·  {rates[r]:g} Hz" if r in rates else "") for r in rows]
     return draw(vals, texts, labels, cols, norm,
                 f"{mode} interface, speed 1.0x: L2 position RMSE (mm), median over 3 seeds",
                 "position RMSE, L2 (mm, log)", out / f"heatmap_results_{mode}.png")
