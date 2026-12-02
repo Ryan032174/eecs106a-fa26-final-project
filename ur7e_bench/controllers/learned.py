@@ -6,7 +6,7 @@ from __future__ import annotations
 import numpy as np
 
 from ..policy_interface import (ACTION_SCALE, CONTROL_HZ, build_obs, clip_action, interface_spec,
-                                update_integral, velocity_command)
+                                torque_command, update_integral, velocity_command)
 from .base import Controller
 from .limiter import ServoLimiter
 
@@ -28,6 +28,11 @@ class PolicyController(Controller):
         self.interface = interface
         spec = interface_spec(interface)
         self.rate_hz, self.use_integral = spec["rate_hz"], spec["integral"]
+        self.output = spec["output"]   # "torque" for the t1 interface: gravity-free torque command
+        self._dyn = None
+        if self.output == "torque":
+            from .base import NominalDynamics
+            self._dyn = NominalDynamics()
         # VecNormalize computes in float64, then casts the result to float32.
         # Rounding running statistics first changes inputs for low-noise joints.
         self.obs_mean = None if obs_mean is None else np.asarray(obs_mean, dtype=np.float64)
@@ -50,6 +55,8 @@ class PolicyController(Controller):
         a, _ = self.policy.predict(o, deterministic=True)
         a = clip_action(a)
         self.prev_action = a
+        if self.output == "torque":
+            return torque_command(a, obs.t, ref, self._dyn)
         return velocity_command(a, obs.t, ref)
 
 

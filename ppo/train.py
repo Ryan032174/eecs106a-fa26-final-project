@@ -62,15 +62,18 @@ def parse_args(argv=None):
     ap.add_argument("--tensorboard-dir", type=pathlib.Path,
                     help="event root (default: out-dir/tensorboard), one subdirectory per seed")
     ap.add_argument("--overwrite", action="store_true")
-    ap.add_argument("--reward", choices=("shaped", "exact", "tracking"), default="shaped",
+    ap.add_argument("--reward", choices=("shaped", "exact", "tracking", "tracking_shared_cost"), default="shaped",
                     help="training reward: 'shaped' (learnable scale, default) or 'exact' (raw shared "
-                         "objective) or optional 'tracking' (broad/fine shared-cost bonuses); "
+                         "objective), 'tracking' (integration joint/TCP/velocity bonuses), or "
+                         "'tracking_shared_cost' (20/3 mm shared-cost bonuses); "
                          "checkpoints are always selected on the exact objective")
     ap.add_argument("--constraint-penalty", type=float, default=DEFAULT_CONSTRAINT_PENALTY,
                     help="negative reward per violating joint/constraint per 20 ms (0 disables)")
-    ap.add_argument("--interface", choices=("v1", "v2"), default="v1",
+    ap.add_argument("--interface", choices=("v1", "v2", "t1"), default="v1",
                     help="policy interface: v1 = original 90 obs at 50 Hz; v2 = + integral-of-error "
-                         "features at 100 Hz decisions (policy_interface.INTERFACES)")
+                         "features at 100 Hz decisions; t1 = v2 on the TORQUE interface (torque "
+                         "correction on the reference's inverse-dynamics feedforward) "
+                         "(policy_interface.INTERFACES)")
     ap.add_argument("--lr-schedule", choices=("constant", "linear"), default="constant",
                     help="learning rate: constant 3e-4, or linear decay 3e-4 -> 0 over the run")
     ap.add_argument("--ppo-profile", choices=("standard", "precision"), default="standard",
@@ -102,7 +105,7 @@ def parse_args(argv=None):
         ap.error("--constraint-penalty must be finite and nonnegative")
     if args.residual_base and args.interface != "v1":
         ap.error("--residual-base uses the v1 interface")
-    if args.reward == "tracking" and args.residual_base:
+    if args.reward in ("tracking", "tracking_shared_cost") and args.residual_base:
         ap.error("--reward tracking is a pure PPO experiment without a residual base")
     return args
 
@@ -226,11 +229,12 @@ def experiment_config(args, seed):
         weights=dict(w_tau=W_TAU, w_dtau=W_DTAU, ori_lever_m=0.1 if args.cost == "pose" else 0.0),
         reward_scale=REWARD_SCALE, reward_mode=args.reward, norm_obs=True,
         norm_reward=args.reward != "exact", clip_obs=10.0, clip_reward=100.0,
-        training_reward_profile="shared-cost-multiscale-v1" if args.reward == "tracking" else args.reward,
+        training_reward_profile=("shared-cost-multiscale-v1" if args.reward == "tracking_shared_cost"
+                                 else "joint-tcp-velocity-v1" if args.reward == "tracking" else args.reward),
         training_reward_parameters=(dict(broad_width_m=0.02, fine_width_m=0.003, fine_weight=0.5,
                                          violation_exponent=0.1, failure_reward=-5.0,
                                          raw_joint_reference_bonus=False)
-                                    if args.reward == "tracking" else None),
+                                    if args.reward == "tracking_shared_cost" else None),
         termination="natural completion and failure are terminal; truncated=False",
         failure_policy=dict(joint_error_rad=UNSAFE_JOINT_ERR, max_stream_cost=MAX_STREAM_COST,
                             failure_cost=FAILURE_COST, benchmark_failure_cost="infinity"),
@@ -341,7 +345,7 @@ def make_callback(prefix, vecnorm, config, conditions, reference_factory=None):
                           speed_constraint_count=sum(row["speed_constraint_count"] for row in rows),
                           acceleration_constraint_count=sum(row["acceleration_constraint_count"] for row in rows),
                           ee_rmse_mm=float(np.mean([row["ee_rmse_mm"] for row in rows])),
-                          ori_rms_deg=float(np.mean([row["ori_rms_deg"] for row in rows])),
+                          ori_rms_deg=float(np.mean([row.get("ori_rms_deg", np.nan) for row in rows])),
                           wall_s=time.perf_counter() - self.started)
             for key, value in record.items():
                 if key != "transitions" and math.isfinite(value):

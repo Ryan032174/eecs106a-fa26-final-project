@@ -27,6 +27,8 @@ FILES = {
     "ur7e_bench/metrics.py": ("Metrics. Norms are stated explicitly", ["tracking_metrics", "episode_cost"]),
     "ur7e_bench/randomization.py": ("Single source of truth for domain randomization", ["sample_plant"]),
     "ur7e_bench/rl_env.py": ("Gymnasium wrapper around the shared UREnv", ["URTrackingEnv", "build_obs"]),
+    "ur7e_bench/rl_env_1mm_bonus.py": ("Additive reward adapter", ["URTracking1mmBonusEnv"]),
+    "ur7e_bench/tracking_1mm_bonus.py": ("Optional geometric tracking reward", ["tracking_1mm_bonus", "tracking_1mm_components", "reward_parameters"]),
     "ur7e_bench/policy_interface.py": ("Original policy observations", ["build_obs", "velocity_command"]),
     "ur7e_bench/tracking_reward.py": ("Dense millimetre tracking rewards", ["tracking_reward", "pure_tracking_reward"]),
     "ur7e_bench/controllers/base.py": ("Common controller interface", ["Controller", "NominalDynamics"]),

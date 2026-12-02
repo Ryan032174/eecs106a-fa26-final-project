@@ -12,6 +12,30 @@ from types import SimpleNamespace
 import numpy as np
 
 POLICY_NAMES = ("PPO", "PPO residual")
+TWO_PI = 2.0 * np.pi
+
+
+def branch_offsets(q_meas, q_start):
+    """Whole turns (2*pi*k per joint) between the measured joint angles and the reference start.
+
+    The lab tuck pose has the base at HOME_Q + 2*pi: the same physical angle on another branch.
+    The node subtracts these offsets from every joint reading (and adds them back to the
+    move-to-start target), so every controller, including PPO and PPO residual (which observe
+    absolute joint angles), sees exactly the numbers it saw in simulation, and the base never
+    unwinds. Returns (offsets, max |remaining distance| to the start after removing them).
+    The rounding is only unambiguous when the remaining distance is well under pi; the node
+    therefore refuses live runs unless the arm is already near the start.
+    """
+    q_meas, q_start = np.asarray(q_meas, float), np.asarray(q_start, float)
+    offsets = TWO_PI * np.round((q_meas - q_start) / TWO_PI)
+    return offsets, float(np.max(np.abs(q_meas - offsets - q_start)))
+
+
+def _has_tuned_entry(gains_file: str, name: str, seed: int) -> bool:
+    if not gains_file or not Path(gains_file).expanduser().is_file():
+        return False
+    runs = json.loads(Path(gains_file).expanduser().read_text()).get("controllers", {}).get(name, [])
+    return any(r.get("seed") == seed for r in runs)
 
 
 def make_controller(name: str, gains_file: str, seed: int, pid_params: dict, rate_hz: float, log,
@@ -25,6 +49,8 @@ def make_controller(name: str, gains_file: str, seed: int, pid_params: dict, rat
         if not policy_file or not Path(policy_file).expanduser().is_file():
             raise ValueError(f"{name} needs -p policy_file:=<exported .npz> (scripts/export_policy.py)")
         ctrl = load_policy_npz(Path(policy_file).expanduser(), name=name, base_rate_hz=rate_hz)
+        if getattr(ctrl, "output", "velocity") != "velocity":
+            raise ValueError(f"{policy_file} is a {ctrl.output}-interface policy; the node sends velocity commands")
         cfg = ctrl.benchmark_config
         if name == "PPO" and abs(rate_hz / CONTROL_HZ - round(rate_hz / CONTROL_HZ)) > 1e-9:
             raise ValueError(f"PPO decides at {CONTROL_HZ:.0f} Hz: use a loop rate that is a multiple "
@@ -34,8 +60,16 @@ def make_controller(name: str, gains_file: str, seed: int, pid_params: dict, rat
                  + ")")
         return ctrl
 
-    from ur7e_bench.controllers.factory import NAMES as FACTORY_NAMES
-    if name in FACTORY_NAMES and name not in ("PID+g", "VelPID+FF", "MPC", "NMPC"):
+    from ur7e_bench.controllers.factory import LIMITED, NAMES as FACTORY_NAMES
+    if name in ("MPC", "NMPC"):
+        raise ValueError(f"plain {name} is not supported on the node (its original path keeps the "
+                         f"simulation dt/horizon); use \"MPC (feasible ref)\", which is the benchmarked one")
+    # PID+g / VelPID+FF with tuned gains go through the factory too, so they get the shared
+    # ServoLimiter exactly as in the simulation benchmark. Without a tuned entry, PID+g falls
+    # back to the original path with gains from ROS parameters. Plain MPC / NMPC keep the
+    # original path (same classes; their rate is only checked, not overridden).
+    if name in FACTORY_NAMES and (name not in ("PID+g", "VelPID+FF", "MPC", "NMPC")
+                                  or (name in LIMITED and _has_tuned_entry(gains_file, name, seed))):
         import inspect
         from ur7e_bench.controllers.factory import CLASSES, make_controller as factory_make
         if not gains_file or not Path(gains_file).expanduser().is_file():
@@ -47,7 +81,8 @@ def make_controller(name: str, gains_file: str, seed: int, pid_params: dict, rat
         params = dict(match[0]["best_params"])
         base = name.replace(" (feasible ref)", "")
         if "rate_hz" in inspect.signature(CLASSES[base]).parameters:
-            tuned = float(params.get("rate_hz", 500.0 if base == "PID+ModelFF" else rate_hz))
+            default = inspect.signature(CLASSES[base]).parameters["rate_hz"].default
+            tuned = float(params.get("rate_hz", default))
             if abs(tuned - rate_hz) > 1e-6:
                 log.warn(f"{name} was tuned at {tuned:.0f} Hz; running it at the loop rate {rate_hz:.0f} Hz")
             params["rate_hz"] = rate_hz
@@ -77,7 +112,8 @@ def make_controller(name: str, gains_file: str, seed: int, pid_params: dict, rat
             log.info(f"{name}: tuned gains from {gains_file} (seed {seed}): {params}")
     if name == "PID+g" and not params:
         params = dict(pid_params)
-        log.info(f"PID+g: gains from ROS parameters: {params}")
+        log.warn(f"PID+g: gains from ROS parameters {params}, without the shared servo limiter: this is "
+                 "NOT the benchmarked PID+g (pass -p gains_file:=<results/tuned_gains_velocity_dr.json>)")
     if name == "PID+g":
         params["rate_hz"] = rate_hz
     ctrl = makers[name](**params)

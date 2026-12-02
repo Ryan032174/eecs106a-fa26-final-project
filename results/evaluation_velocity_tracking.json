@@ -1,0 +1,31 @@
+{
+  "mode": "velocity",
+  "task": "figure8",
+  "cost": "position",
+  "cost_protocol": "stream-cost-v1",
+  "constraint_penalty_weight": 1000.0,
+  "gains_file": "tuned_gains_velocity_dr.json",
+  "gains_sha256": "556120c170ec23c95bf016d895686f58e02b8751199f86f8ebb488541b7298d3",
+  "ppo_seeds": [
+    0,
+    1,
+    2
+  ],
+  "residual_seeds": null,
+  "sac_seeds": [],
+  "sac_dir": "C:\\Users\\Admin\\Desktop\\eecs106a-fa26-final-project\\sac\\models\\frozen",
+  "sac_experimental": false,
+  "sac_checkpoints": {},
+  "heldout_seed": 9999,
+  "heldout_plants": 4,
+  "speeds": [
+    0.25,
+    0.5,
+    0.75,
+    1.0
+  ],
+  "sensor_noise_std": 1.5e-05,
+  "ood_payload_kg": 2.0,
+  "episodes": 600,
+  "failed_episodes": 1
+}

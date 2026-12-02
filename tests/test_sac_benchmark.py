@@ -1,9 +1,10 @@
 """Queue budgets, frozen-source protection and benchmark failure aggregation."""
 import json
+from pathlib import Path
 
 import pytest
 
-from sac.benchmark import completed, make_plan, summarize, verify_plan
+from sac.benchmark import completed, make_plan, summarize, verify_execution_host, verify_plan
 
 
 def test_queue_matches_two_tasks_three_seeds_and_ppo_budget():
@@ -14,8 +15,39 @@ def test_queue_matches_two_tasks_three_seeds_and_ppo_budget():
         (task, cost, seed) for task, cost in (("figure8", "position"), ("wrist", "pose"))
         for seed in (0, 1, 2)}
     assert all(j["steps"] == 3_000_000 for j in plan["jobs"])
-    assert "| PPO |" in plan["frozen_baseline_headline"]
+    assert "| PPO" in plan["frozen_baseline_headline"]
+    assert plan["execution_host"]
+    assert plan["runtime_estimate"]["hours_at_5h_per_million"] == 90
     assert all("\\" not in path for path in plan["baseline_gains_sha256"])
+
+
+@pytest.mark.parametrize('label', ['PPO', 'PPO, shaped reward'])
+def test_readme_headline_accepts_both_ppo_row_labels(monkeypatch, label):
+    original = Path.read_text
+
+    def read(path, *args, **kwargs):
+        content = original(path, *args, **kwargs)
+        if path.name == 'README.md':
+            content = content.replace('| PPO, shaped reward |', f'| {label} |')
+        return content
+
+    monkeypatch.setattr(Path, 'read_text', read)
+    assert f'| {label} |' in make_plan()['frozen_baseline_headline']
+
+
+def test_sac_plan_belongs_to_the_machine_that_will_execute_it(monkeypatch):
+    import sac.benchmark as benchmark
+    monkeypatch.setattr(benchmark.socket, 'gethostname', lambda: 'Training_Host.localdomain')
+    plan = make_plan()
+    assert plan['execution_host'] == 'traininghost'
+    verify_execution_host(plan)
+    monkeypatch.setattr(benchmark.socket, 'gethostname', lambda: 'TRAININGHOST')
+    verify_execution_host(plan)
+    monkeypatch.setattr(benchmark.socket, 'gethostname', lambda: 'OtherLaptop')
+    with pytest.raises(RuntimeError, match='different machine'):
+        verify_execution_host(plan)
+    with pytest.raises(RuntimeError, match='machine assignment'):
+        verify_execution_host({})
 
 
 def test_queue_rejects_source_changes(tmp_path):
@@ -39,6 +71,12 @@ def test_queue_reuses_only_exact_completed_runs(tmp_path):
                              requested_transitions=3_000_000, source_sha256={"source.py": "expected"}))
     path.write_text(json.dumps(value))
     assert completed(job, tmp_path, {"source.py": "expected"})
+    value['config']['sac_profile'] = 'fast'
+    path.write_text(json.dumps(value))
+    with pytest.raises(RuntimeError, match='training profile'):
+        completed(job, tmp_path)
+    value['config']['sac_profile'] = 'standard'
+    path.write_text(json.dumps(value))
     with pytest.raises(RuntimeError, match="different source"):
         completed(job, tmp_path, {"source.py": "different"})
     value["budget"]["transitions"] = 1_000_000

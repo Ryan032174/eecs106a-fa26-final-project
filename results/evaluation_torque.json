@@ -1,0 +1,22 @@
+{
+  "mode": "torque",
+  "task": "figure8",
+  "cost": "position",
+  "cost_protocol": "stream-cost-v1",
+  "constraint_penalty_weight": 1000.0,
+  "gains_file": "tuned_gains_torque_dr.json",
+  "gains_sha256": "372cdfdde9eb037cd0bcc48d19d0643b98f0f9b25b8ce0e63b89736d2005c9be",
+  "ppo_seeds": [],
+  "heldout_seed": 9999,
+  "heldout_plants": 4,
+  "speeds": [
+    0.25,
+    0.5,
+    0.75,
+    1.0
+  ],
+  "sensor_noise_std": 1.5e-05,
+  "ood_payload_kg": 2.0,
+  "episodes": 540,
+  "failed_episodes": 4
+}

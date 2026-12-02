@@ -103,6 +103,7 @@ def completed(job, model_root=MODELS, sources=None):
         return False
     config = value["config"]
     if (config.get("policy_interface") != "v1" or config.get("residual_base") is not None
+            or config.get("ppo_profile", "standard") != "standard"
             or config.get("reward_mode") != "shaped" or config.get("task") != job["task"]
             or config.get("cost") != job["cost"] or config.get("seed") != job["seed"]
             or config.get("requested_transitions") != job["steps"]

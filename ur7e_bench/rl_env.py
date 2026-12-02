@@ -23,9 +23,12 @@ from .constraints import (DEFAULT_CONSTRAINT_PENALTY, VelocityConstraintMonitor,
                           constraint_penalty, failure_constraint_penalty)
 from .model import PlantParams
 from .policy_interface import (ACTION_SCALE, CONTROL_HZ, PREVIEW_H, build_obs, clip_action, interface_spec,
+                               torque_command,
                                update_integral, velocity_command)
 from .randomization import TRAIN_SPEEDS, sample_plant, sample_speed
 from .references import TASKS
+
+from .tracking_reward import pure_tracking_reward
 
 REWARD_SCALE = PPO_REWARD_SCALE
 
@@ -77,10 +80,10 @@ class URTrackingEnv(gym.Env):
         self.task, self.cost = task, cost
         self.ori_lever_m = 0.1 if cost == "pose" else 0.0
         self.reward_scale = reward_scale
-        if reward_mode not in ("shaped", "exact", "tracking"):
-            raise ValueError("reward_mode must be 'shaped', 'exact' or 'tracking'")
-        if reward_mode == "tracking" and residual_base is not None:
-            raise ValueError("the tracking reward pilot supports pure PPO without a residual base")
+        if reward_mode not in ("shaped", "exact", "tracking", "tracking_shared_cost"):
+            raise ValueError("unknown reward_mode: expected shaped, exact, tracking or tracking_shared_cost")
+        if reward_mode in ("tracking", "tracking_shared_cost") and residual_base is not None:
+            raise ValueError("reward_mode='tracking' is the direct-PPO tracking reward; not for residual RL")
         self.reward_mode = reward_mode
         self.constraint_penalty_weight = constraint_penalty_weight
         self.interface = interface
@@ -92,6 +95,13 @@ class URTrackingEnv(gym.Env):
             raise ValueError("residual RL uses the v1 observation at 50 Hz decisions")
         spec = interface_spec(interface)
         self.rate_hz, self.use_integral = spec["rate_hz"], spec["integral"]
+        self.output = spec["output"]          # "velocity" or "torque" (UREnv mode)
+        if self.output == "torque" and residual_base is not None:
+            raise ValueError("residual RL is velocity-only")
+        self._dyn = None
+        if self.output == "torque":
+            from .controllers.base import NominalDynamics
+            self._dyn = NominalDynamics()
         self.every = int(round(STREAM_HZ / self.rate_hz))
         obs_dim = spec["obs_dim"]  # err, err_d, q, qd, preview, prev action (+ integral in v2)
         self.observation_space = gym.spaces.Box(-np.inf, np.inf, (obs_dim,), np.float32)
@@ -137,7 +147,7 @@ class URTrackingEnv(gym.Env):
         sim_seed = options.get("sim_seed")
         if sim_seed is None:
             sim_seed = int(self.np_random.integers(1 << 31))
-        self.sim = UREnv(plant=self.plant, mode="velocity", sensor_noise_std=self.noise,
+        self.sim = UREnv(plant=self.plant, mode=self.output, sensor_noise_std=self.noise,
                          seed=sim_seed)
         self._last_obs = self.sim.reset(self.ref.q[0])
         self.prev_action = np.zeros(6)
@@ -181,6 +191,22 @@ class URTrackingEnv(gym.Env):
             reward -= SHAPED_STEP_FLOOR * (remaining + 1)
         return float(reward)
 
+    def tracking_reward(self, action, previous_action, count: int, violations: int, failed: bool) -> float:
+        """Training reward in "tracking" mode: tracking_reward.pure_tracking_reward (Marcos's
+        circle-task reward: bonuses for joint, TCP-position and joint-velocity tracking,
+        damped by action size/change and constraint violations; failure -5). It is evaluated
+        on the true simulator state at the end of the decision window. Like "shaped", it is
+        training-only: checkpoints are selected, and policies scored, on the exact shared
+        objective (metrics.ppo_episode_cost)."""
+        if failed:
+            return pure_tracking_reward(None, None, None, None, None, None, None, None, 0.0, failed=True)
+        d = self.sim.data
+        t = self._last_obs.t
+        q_ref, qd_ref, _ = self.ref.at(t)
+        return pure_tracking_reward(d.site_xpos[self.sim._tcp], self.ref.p[self.ref.index(t)],
+                                    d.qpos, q_ref, d.qvel, qd_ref, action, previous_action,
+                                    count / STREAM_HZ, violation_count=min(int(violations), 12))
+
     def _residual_window(self, a):
         """One 20 ms decision window in residual mode: the base controller runs at its own rate
         (same scheduling as UREnv.run), the held residual is added, the shared limiter applies."""
@@ -223,8 +249,14 @@ class URTrackingEnv(gym.Env):
         if self.residual_base is not None and not failure_reason:
             report, count, interval_cost, failure_reason = self._residual_window(a)
         elif not failure_reason:
-            command = velocity_command(a, self._last_obs.t, self.ref)
-            report = self.constraint_monitor.check(command, self._last_obs.qd)
+            if self.output == "torque":
+                # No servo-acceleration constraint on the torque interface (UREnv.run monitors
+                # velocity mode only); the robot's protective stop is a failure (check_failure).
+                command = torque_command(a, self._last_obs.t, self.ref, self._dyn)
+                report = None
+            else:
+                command = velocity_command(a, self._last_obs.t, self.ref)
+                report = self.constraint_monitor.check(command, self._last_obs.qd)
             for _ in range(min(self.every, self.total_stream_steps - self.stream_steps)):
                 tau, _ = self.sim._stream_step(command)
                 self._last_obs = self.sim._obs()
@@ -239,6 +271,7 @@ class URTrackingEnv(gym.Env):
                 if failure_reason:
                     break
         self.cost_sum += interval_cost
+        previous_action = self.prev_action
         self.prev_action = np.nan_to_num(a, nan=0.0, posinf=0.0, neginf=0.0)
         self.k += 1
         failed = bool(failure_reason)
@@ -258,6 +291,8 @@ class URTrackingEnv(gym.Env):
         if self.reward_mode == "exact":
             reward = -self.reward_scale * step_objective - penalty - failure_penalty
         elif self.reward_mode == "tracking":
+            reward = self.tracking_reward(self.prev_action, previous_action, count, violations, failed)
+        elif self.reward_mode == "tracking_shared_cost":
             from .tracking_reward import multiscale_tracking_reward
             reward = multiscale_tracking_reward(interval_cost / count if count else 0.0,
                                                count / STREAM_HZ, violations, failed)

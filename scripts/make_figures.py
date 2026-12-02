@@ -7,7 +7,10 @@ results/figures/:
 * headline_<mode>.png        L2 position RMSE per controller at one speed, one panel per task
 * speed_<mode><sfx>.png      error vs speed for the properly applied controllers
 * robustness_<mode><sfx>.png held-out plants vs the unmodeled +2 kg payload
-* ppo_learning.png           PPO validation error during training, with the classical level
+* ppo_learning.png           PPO validation error during training (median over seeds per setup),
+                             with the classical level
+Later PPO evaluations saved as results/metrics_<mode><sfx>_tracking.csv add a
+"PPO (tracking reward)" row (EXTRA_PPO); the frozen metrics files are only read.
 * summary_<mode>.md          the numbers behind the figures (median over tuning seeds)
 
     python scripts/make_figures.py                 # speed 1.0 headline, 0.75 robustness
@@ -35,6 +38,9 @@ RESULTS = ROOT / "results"
 
 HELDOUT = "held-out randomized plants"
 TASK_FILES = [("figure8", ""), ("wrist", "_wrist"), ("wrist, pose cost", "_wrist_pose")]
+# Later PPO evaluations kept next to the frozen file (results/metrics_<mode><sfx><extra>.csv): only
+# their PPO rows are merged in, under this name. The frozen files themselves are never modified.
+EXTRA_PPO = [("_tracking", "PPO (tracking reward)")]
 
 # colours: validated categorical palette (dataviz reference instance), fixed order
 FAMILY = {"PID-type": "#2a78d6", "model-based": "#1baf7a", "RL (PPO)": "#eb6834"}
@@ -45,7 +51,7 @@ PID_TYPE = ("VelPID+FF", "PID+g", "PID+FF")
 # Velocity-only and torque-only controllers that never share a figure share a colour.
 COLOR = {"VelPID+FF": "#2a78d6", "PID+FF": "#2a78d6", "PID+g": "#eb6834", "PID+ModelFF": "#eda100",
          "CTC": "#eda100", "MPC": "#1baf7a", "NMPC": "#6250d6", "PPO": "#e34948",
-         "PPO residual": "#e87ba4"}
+         "PPO residual": "#e87ba4", "PPO (tracking reward)": "#008300"}
 
 
 def base_of(name: str) -> str:
@@ -80,16 +86,25 @@ def is_failed(row) -> bool:
         return False
 
 
-def load_metrics(path: pathlib.Path):
-    """{(scenario, controller, speed): array over tuning seeds of mean-over-plants RMSE (NaN = failed)}"""
+def load_metrics(path: pathlib.Path, extras=()):
+    """{(scenario, controller, speed): array over tuning seeds of mean-over-plants RMSE (NaN = failed)}
+
+    extras: (path, name) pairs of later evaluations whose PPO rows are added under `name`."""
     acc = defaultdict(lambda: defaultdict(list))
     order = []
-    with open(path, newline="") as f:
-        for row in csv.DictReader(f):
-            key = (row["scenario"], row["controller"], float(row["speed"]))
-            if row["controller"] not in order:
-                order.append(row["controller"])
-            acc[key][row["tuning_seed"]].append(np.nan if is_failed(row) else float(row["ee_rmse_mm"]))
+    sources = [(path, None)] + [(p, n) for p, n in extras if p.exists()]
+    for src, rename in sources:
+        with open(src, newline="") as f:
+            for row in csv.DictReader(f):
+                ctrl = row["controller"]
+                if rename is not None:
+                    if ctrl != "PPO":
+                        continue
+                    ctrl = rename
+                key = (row["scenario"], ctrl, float(row["speed"]))
+                if ctrl not in order:
+                    order.append(ctrl)
+                acc[key][row["tuning_seed"]].append(np.nan if is_failed(row) else float(row["ee_rmse_mm"]))
     out = {k: np.array([np.mean(v) for v in seeds.values()]) for k, seeds in acc.items()}
     return out, order
 
@@ -228,41 +243,81 @@ def robustness_plot(mode, task, sfx, data, order, speed, out):
     return path
 
 
+def _setup_label(cfg: dict, folder: str) -> str:
+    """One line per training setup: algorithm variant, reward, interface, budget."""
+    kind = "PPO residual" if cfg.get("residual_base") else "PPO"
+    label = f"{kind}, {cfg.get('reward_mode', 'shaped')} reward"
+    if cfg.get("policy_interface", "v1") == "t1":
+        label += ", torque interface"
+    elif cfg.get("policy_interface", "v1") != "v1":
+        label += f", {cfg['policy_interface']}"
+    steps = cfg.get("requested_transitions")
+    if steps:
+        label += f", {steps / 1e6:g}M"
+    return label
+
+
 def ppo_learning(tables_velocity, out):
+    """Median over the complete seeds of each training setup (runs stopped before half their budget,
+    e.g. by a crash, are left out) of the validation error, per task."""
     import matplotlib.pyplot as plt
-    runs = defaultdict(list)
+    groups = defaultdict(list)
     for path in sorted(RESULTS.rglob("ppo_seed*_validation.csv")):
         if "_checkpoints" in path.parts or not path.stat().st_size:
             continue
         seed = path.name.split("_")[1].replace("seed", "")
         cfg_path = path.with_name(f"ppo_seed{seed}_checkpoint.json")
         cfg = json.loads(cfg_path.read_text()).get("config", {}) if cfg_path.exists() else {}
-        task = cfg.get("task", "figure8") + (", pose cost" if cfg.get("cost") == "pose" else "")
-        label = f"{path.parent.name if path.parent != RESULTS else 'ppo (3M)'} seed {seed}" \
-                + (f" [{cfg['policy_interface']}]" if cfg.get("policy_interface", "v1") != "v1" else "")
         with open(path, newline="") as f:
             rows = list(csv.DictReader(f))
+        if not rows:
+            continue
         x = np.array([float(r["transitions"]) for r in rows]) / 1e6
+        if cfg.get("requested_transitions") and x[-1] * 1e6 < 0.5 * float(cfg["requested_transitions"]):
+            continue
         yv = np.array([float(r["ee_rmse_mm"]) for r in rows])
         fails = np.array([int(float(r["failures"])) for r in rows])
-        runs[task].append((label, x, yv, fails))
-    if not runs:
+        viol = np.array([int(float(r.get("speed_constraint_count") or 0)) + int(float(r.get("acceleration_constraint_count") or 0))
+                         for r in rows])
+        task = cfg.get("task", "figure8") + (", pose cost" if cfg.get("cost") == "pose" else "")
+        groups[(task, _setup_label(cfg, path.parent.name))].append((x, yv, fails, viol))
+    if not groups:
         return None
+    runs = defaultdict(list)
+    for (task, label), seeds in sorted(groups.items()):
+        n = min(len(s[0]) for s in seeds)
+        x = seeds[0][0][:n]
+        yv = np.median(np.array([s[1][:n] for s in seeds]), axis=0)
+        fails = np.max(np.array([s[2][:n] for s in seeds]), axis=0)
+        viol = np.median(np.array([s[3][:n] for s in seeds]), axis=0)
+        runs[task].append((f"{label} ({len(seeds)} seed{'s' if len(seeds) > 1 else ''})", x, yv, fails, viol))
     tasks = list(runs)
     fig, axes = plt.subplots(1, len(tasks), figsize=(6.0 * len(tasks), 4.0), squeeze=False)
     fig.patch.set_facecolor(SURFACE)
     for ax, task in zip(axes[0], tasks):
         style(ax)
         ax.grid(True, axis="y", color=GRID, linewidth=0.8)
-        for i, (label, x, yv, fails) in enumerate(runs[task][:len(SERIES)]):
-            ax.plot(x, yv, color=SERIES[i], lw=1.8, label=label)
+        if len(runs[task]) > len(SERIES):  # noqa: SIM102
+            print(f"warning: {task}: {len(runs[task])} PPO setups, only the first {len(SERIES)} are drawn")
+        used = []
+        for label, x, yv, fails, viol in runs[task][:len(SERIES)]:
+            # same colour as the controller's row in the other figures; a second setup of the same
+            # kind (e.g. 10M steps next to 3M) takes the next free palette colour
+            want = color_of("PPO residual" if label.startswith("PPO residual") else
+                            "PPO (tracking reward)" if "tracking reward" in label else "PPO")
+            col = want if want not in used else next(c for c in SERIES if c not in used)
+            used.append(col)
+            ax.plot(x, yv, color=col, lw=1.8, label=label)
             if (fails > 0).any():
-                ax.plot(x[fails > 0], yv[fails > 0], "x", color=SERIES[i], ms=5)
+                ax.plot(x[fails > 0], yv[fails > 0], "x", color=col, ms=5)
+            if (viol > 0).any():
+                ax.plot(x[viol > 0], yv[viol > 0], "o", color=col, ms=4.5, mfc="none")
         key = {"figure8": "figure8", "wrist": "wrist", "wrist, pose cost": "wrist, pose cost"}.get(task)
         if key in tables_velocity:
             data, order = tables_velocity[key]
             best = [np.nanmean([median_or_fail(data.get((HELDOUT, c, s))) for s in
-                                sorted({k[2] for k in data if k[0] == HELDOUT})]) for c in order if c != "PPO"]
+                                sorted({k[2] for k in data if k[0] == HELDOUT})])
+                    for c in order if family(c) != "RL (PPO)"]
             best = [b for b in best if np.isfinite(b)]
             if best:
                 ax.axhline(min(best), color=INK2, lw=1.2, ls="--")
@@ -272,8 +327,9 @@ def ppo_learning(tables_velocity, out):
         log_axis(ax.yaxis)
         ax.set_xlabel("training transitions (millions)", fontsize=9, color=INK2)
         ax.set_ylabel("validation position RMSE, L2 (mm, log)", fontsize=9, color=INK2)
-        ax.set_title(f"PPO training: {task}  (x = validation failures)", fontsize=10.5, color=INK, loc="left")
-        ax.legend(fontsize=8, frameon=False, loc="upper right")
+        ax.set_title(f"PPO training: {task}\nmedian over seeds; x = failures, o = limit violations",
+                     fontsize=10, color=INK, loc="left")
+        ax.legend(fontsize=7.5, frameon=False, loc="upper right")
     fig.tight_layout()
     path = out / "ppo_learning.png"
     fig.savefig(path, dpi=200, facecolor=SURFACE)
@@ -313,7 +369,7 @@ def main():
         for task, sfx in TASK_FILES:
             path = RESULTS / f"metrics_{mode}{sfx}.csv"
             if path.exists():
-                tables[task] = load_metrics(path)
+                tables[task] = load_metrics(path, [(RESULTS / f"metrics_{mode}{sfx}{x}.csv", n) for x, n in EXTRA_PPO])
         if not tables:
             continue
         if mode == "velocity":

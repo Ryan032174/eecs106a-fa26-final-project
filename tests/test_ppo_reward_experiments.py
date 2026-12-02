@@ -13,7 +13,7 @@ def test_wrist_plan_is_two_rewards_one_seed_and_exactly_one_million_each():
     assert plan["concurrency"] == 1 and plan["total_transitions"] == 2_000_000
     assert len(plan["jobs"]) == 2 and not plan["automatic_seed_expansion"]
     assert {(j["task"], j["cost"], j["reward"], j["seed"]) for j in plan["jobs"]} == {
-        ("wrist", "pose", reward, 0) for reward in ("shaped", "tracking")}
+        ("wrist", "pose", reward, 0) for reward in ("shaped", "tracking_shared_cost")}
     args = [parse_args(experiments.training_command(job)[3:]) for job in plan["jobs"]]
     for a in args:
         assert a.steps == 1_000_000 and a.envs == 4
@@ -28,7 +28,7 @@ def test_completed_rejects_other_rewards_and_inexact_budgets(tmp_path):
     job = experiments.make_plan()["jobs"][1]
     path = experiments.manifest_path(job, tmp_path)
     path.parent.mkdir(parents=True)
-    config = dict(task="wrist", cost="pose", reward_mode="tracking", seed=0, requested_transitions=1_000_000,
+    config = dict(task="wrist", cost="pose", reward_mode="tracking_shared_cost", seed=0, requested_transitions=1_000_000,
                   policy_interface="v1", residual_base=None, ppo_profile="standard")
     value = dict(status="complete", config=config, budget=dict(transitions=1_000_000))
     path.write_text(json.dumps(value))

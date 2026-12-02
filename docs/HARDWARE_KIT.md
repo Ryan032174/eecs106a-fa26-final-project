@@ -15,9 +15,9 @@ make up for the slider; don't touch the pendant beyond reading it.
 
 | | Setting | Why |
 |---|---|---|
-| Task | `figure8` at 0.25x (peak 0.51 rad/s), then 0.4x (0.82 rad/s) if clean | under the node's 1 rad/s cap; inside the PPO training speeds (0.25-1.0x) |
+| Task | `figure8` at 0.25x (peak 0.51 rad/s), then 0.4x (0.82 rad/s) if clean; 0.4x needs `-p a_max:=6.0` (the node's default 3 rad/s^2 command-rate limit makes every controller abort; lab sweep Nov 29), only with the TA's OK | under the node's 1 rad/s cap; inside the PPO training speeds (0.25-1.0x) |
 | Loop rate | `rate_hz:=100.0` for **every** controller | same interface for all (fairness); PPO decides at 50 Hz, so the loop must be a multiple of 50 |
-| Controllers | PID+g, MPC (feasible ref), PID+ModelFF (feasible ref), PPO, PPO residual | Maria's baseline, best model-based, Mihir's, both RL variants |
+| Controllers | PID+g, MPC (feasible ref), PID+ModelFF (feasible ref), PPO residual, PPO (tracking reward: rehearsal 1.98 mm, 0.69 deg tilt, passes the 0.15 rad joint guard; the shaped-reward PPO did not, 5.5 deg tilt, Nov 29) | Maria's baseline, best model-based, Mihir's, both RL variants |
 | Repeats | 2 per controller per speed | shows run-to-run spread |
 
 ## Step 0: on the laptop, before the lab
@@ -25,7 +25,7 @@ make up for the slider; don't touch the pendant beyond reading it.
 1. Export the policies to NumPy (the lab container has no PyTorch):
 
    ```
-   python scripts/export_policy.py --seed 0
+   python scripts/export_policy.py --seed 0 --ppo-dir results\ppo_tracking_pilot --out hardware\ppo_tracking_figure8_position_seed0.npz
    python scripts/export_policy.py --seed 0 --ppo-dir results\ppo_residual2_figure8
    ```
    Each prints `export check passed` (NumPy vs PyTorch actions agree to < 1e-5).
@@ -60,13 +60,23 @@ ros2 run ur7e_utils enable_comms     # terminal 1
 ros2 run pid_gravity_control hardware_node --ros-args -p rate_hz:=100.0 -p speed:=0.25 \
   -p gains_file:=$UR7E_BENCH_ROOT/results/tuned_gains_velocity_dr.json
 ros2 run pid_gravity_control hardware_node --ros-args -p rate_hz:=100.0 -p speed:=0.25 \
-  -p controller:=PPO -p policy_file:=$UR7E_BENCH_ROOT/hardware/ppo_figure8_position_seed0.npz
+  -p controller:=PPO -p policy_file:=$UR7E_BENCH_ROOT/hardware/ppo_tracking_figure8_position_seed0.npz
 ```
 Check the logs in `~/ur7e_hw_logs/`: loop dt median near 10 ms, p99 well under 25 ms.
 Write down the speed-slider value.
 
 ## Visit 2: TA office hours, partner on the E-stop
 
+First, inside `distrobox enter ros2`: `bash ~/eecs106a-fa26-final-project/scripts/lab_preflight.sh`
+(pulls, rebuilds the node, checks the policy files, rehearses; moves nothing). If anything fails,
+dry runs only and post the output in the group.
+
+0. Start pose: the arm rests at the lab tuck pose, far from the figure-8 start (HOME_Q);
+   the node refuses live runs unless the arm is within 0.3 rad of the start. Show the TA
+   the staged move (tuck -> arm up -> wrists -> forearm down, base kept at 4.725 =
+   HOME_Q + 2*pi) and do it with the TA present. The node subtracts the base's whole turn
+   from its readings, so every controller (PPO included) sees the simulator's angles and the
+   base never unwinds. Reverse the staged move to return to tuck at the end.
 1. Servo step tests at 20 % slider (`scripts/hw_step_test.py`, see its docstring),
    then the same at 40 %: tells us whether the slider scales velocity commands.
 2. Live runs, slowest and simplest first; stop at the first surprise:
@@ -77,7 +87,7 @@ Write down the speed-slider value.
      -p gains_file:=$UR7E_BENCH_ROOT/results/tuned_gains_velocity_dr.json                       # PID+g
    ... same + -p "controller:=MPC (feasible ref)"
    ... same + -p "controller:=PID+ModelFF (feasible ref)"
-   ... -p controller:=PPO -p policy_file:=$UR7E_BENCH_ROOT/hardware/ppo_figure8_position_seed0.npz
+   ... -p controller:=PPO -p policy_file:=$UR7E_BENCH_ROOT/hardware/ppo_tracking_figure8_position_seed0.npz
    ... -p "controller:=PPO residual" -p policy_file:=$UR7E_BENCH_ROOT/hardware/residual_figure8_position_seed0.npz
    ```
    The node moves to the start, switches to velocity streaming, runs, holds 1 s,

@@ -20,7 +20,9 @@ def test_training_command_has_exact_ppo_budget_and_correct_model_location():
     from ppo.train import parse_args
     job = dict(task="figure8", cost="position", seed=0, steps=3_000_000, envs=4)
     command = training_command(job)
-    assert command[2] == "ppo/train.py" and not any("sac" in part.lower() for part in command)
+    # A checkout may itself live under a directory named "sac" (or user Isaac).
+    # The selected trainer determines the algorithm, not substrings in paths.
+    assert command[2] == "ppo/train.py"
     args = parse_args(command[3:])
     assert args.steps % (args.envs * args.rollout_steps) == 0
     assert args.rollout_steps == args.batch_size == 1000
@@ -39,6 +41,11 @@ def test_completed_runs_require_matching_ppo_protocol_and_budget(tmp_path):
                              source_sha256={"ppo/train.py": "expected"}))
     path.write_text(json.dumps(value))
     assert completed(job, tmp_path, {"ppo/train.py": "expected"})
+    value['config']['ppo_profile'] = 'precision'
+    path.write_text(json.dumps(value))
+    with pytest.raises(RuntimeError, match='does not match'):
+        completed(job, tmp_path)
+    value['config']['ppo_profile'] = 'standard'
     value["config"]["residual_base"] = "MPC"
     path.write_text(json.dumps(value))
     with pytest.raises(RuntimeError, match="does not match"):

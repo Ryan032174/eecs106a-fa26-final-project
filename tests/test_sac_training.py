@@ -19,7 +19,9 @@ def test_sac_arguments_and_output_location():
             parse_args(argv)
 
 
-def test_sac_learns_and_roundtrips_through_shared_simulator(tmp_path):
+@pytest.mark.parametrize("reward,profile", [("shaped", "standard"), ("tracking", "standard"),
+                                          ("shaped", "fast"), ("tracking_shared_cost", "fast")])
+def test_sac_learns_and_roundtrips_through_shared_simulator(tmp_path, reward, profile):
     pytest.importorskip("stable_baselines3")
     import mujoco
     import torch
@@ -39,14 +41,15 @@ def test_sac_learns_and_roundtrips_through_shared_simulator(tmp_path):
     ref = Reference(t, np.repeat(HOME_Q[None], len(t), axis=0),
                     np.zeros((len(t), 6)), np.zeros((len(t), 6)),
                     np.repeat(data.site_xpos[physics.site("tcp").id][None], len(t), axis=0))
-    args = parse_args(["--envs", "1", "--steps", "32", "--batch-size", "8",
+    args = parse_args(["--envs", "1", "--steps", "32", "--batch-size", "8", "--reward", reward,
+                       "--sac-profile", profile,
                        "--task", "circle",
                        "--buffer-size", "64", "--learning-starts", "0", "--eval-every", "16",
                        "--validation-conditions", "1", "--models-dir", str(tmp_path)])
     config, _ = experiment_config(args)
     assert config["algorithm"] == "SAC" and "ppo" not in config
     assert config["benchmark_profile"] == "integration-shared-v1"
-    assert config["reward_mode"] == "shaped" and config["norm_reward"]
+    assert config["reward_mode"] == reward and config["norm_reward"]
     assert "reward_profile" not in config and "training_reset" not in config
     from ur7e_bench.env import MEASURED_JOINT_NOISE_STD
     from ur7e_bench.policy_interface import build_obs, velocity_command
@@ -75,7 +78,7 @@ def test_sac_learns_and_roundtrips_through_shared_simulator(tmp_path):
         model.set_logger(configure_training_logger(tmp_path / "sac", tmp_path / "events"))
         callback = make_callback(prefix, env, config, [(NOMINAL, 1.)], reference_factory=lambda speed: ref)
         model.learn(32, callback=callback)
-        assert model._n_updates > 0
+        assert model._n_updates == (8 if profile == "fast" else 32)
         assert not torch.equal(initial, model.critic.q_networks[0][0].weight)
         manifest = json.loads(prefix.with_name(prefix.name + "_manifest.json").read_text())
         assert manifest["status"] == "complete" and manifest["budget"]["transitions"] == 32
@@ -114,14 +117,17 @@ def test_sac_rejects_experimental_reward_in_frozen_evaluation(tmp_path):
 
 
 @pytest.mark.parametrize("task,cost,reward,gamma", [
-    ("figure8", "position", "shaped", .98), ("wrist", "pose", "exact", 1.0)])
+    ("figure8", "position", "shaped", .98), ("wrist", "pose", "exact", 1.0),
+    ("figure8", "position", "tracking", .98), ("wrist", "pose", "tracking", .98)])
 def test_sac_uses_shared_task_cost_reward_and_selection(task, cost, reward, gamma):
     pytest.importorskip("mujoco")
     from ur7e_bench.model import GRIPPER_MASS_KG
     config, _ = experiment_config(parse_args(["--task", task, "--cost", cost, "--reward", reward]))
     assert (config["task"], config["cost"], config["reward_mode"]) == (task, cost, reward)
     assert config["sac"]["gamma"] == gamma
-    assert config["norm_reward"] == (reward == "shaped")
+    assert config["norm_reward"] == (reward != "exact")
+    assert config["optimizer"]["implementation"] == "stable_baselines3.SAC"
+    assert "ppo_profile" not in config
     assert GRIPPER_MASS_KG == 1.07
     assert config["constraint_penalty_weight"] == 1000
     assert "ppo_episode_cost" in config["selection"]

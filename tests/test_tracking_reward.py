@@ -109,3 +109,78 @@ def test_failure_padding_charges_the_maximum_missing_cost_and_terminal_cost():
 def test_invalid_timing_and_constraint_counts_are_rejected(kwargs):
     with pytest.raises(ValueError):
         reward(**kwargs)
+
+
+def test_rl_env_tracking_mode_trains_on_the_tracking_reward_and_still_reports_the_exact_objective():
+    from ur7e_bench.rl_env import URTrackingEnv
+    with pytest.raises(ValueError):
+        URTrackingEnv(reward_mode="tracking", residual_base="PID+g")
+    env = URTrackingEnv(seed=3, reward_mode="tracking")
+    exact = URTrackingEnv(seed=3, reward_mode="exact")
+    env.reset(options={"speed": 0.5})
+    exact.reset(options={"speed": 0.5})
+    rewards, total_exact = [], 0.0
+    while True:
+        a = np.zeros(6, dtype=np.float32)
+        _, r, done, _, info = env.step(a)
+        _, re, done_e, _, info_e = exact.step(a)
+        rewards.append(r)
+        total_exact += re
+        assert done == done_e
+        if done:
+            break
+    # Starts on the reference (near the 2.75 maximum); zero feedback then drifts, and the
+    # reward falls with the tracking error but stays positive and bounded.
+    assert all(np.isfinite(rewards)) and 0 < min(rewards) and max(rewards) <= 2.75 + 1e-9
+    assert rewards[0] > 2.7 and np.mean(rewards[-10:]) < rewards[0]
+    # Same rollout, same benchmark bookkeeping: the exact objective is unchanged by the reward mode.
+    assert info["ppo_episode_cost"] == pytest.approx(info_e["ppo_episode_cost"])
+    assert total_exact == pytest.approx(-info_e["ppo_episode_cost"])
+
+
+def test_train_ppo_accepts_the_tracking_reward():
+    from ppo.train import parse_args
+    args = parse_args(["--reward", "tracking"])
+    assert args.reward == "tracking"
+
+
+def test_torque_interface_t1_env_and_controller_agree():
+    """t1: same observation as v2, torque = nominal gravity-free inverse dynamics of the reference
+    + TORQUE_ACTION_SCALE * action; the env runs UREnv in torque mode and the evaluation
+    controller outputs the identical torque."""
+    from ur7e_bench.controllers.learned import PolicyController
+    from ur7e_bench.policy_interface import TORQUE_ACTION_SCALE, interface_spec
+    from ur7e_bench.rl_env import URTrackingEnv
+    assert interface_spec("t1")["output"] == "torque" and interface_spec("t1")["obs_dim"] == 96
+    with pytest.raises(ValueError):
+        URTrackingEnv(interface="t1", residual_base="PID+g")
+    env = URTrackingEnv(seed=2, interface="t1", reward_mode="tracking")
+    obs, _ = env.reset(options={"speed": 0.5})
+    assert env.sim.mode == "torque" and obs.shape == (96,)
+
+    class Fixed:
+        def predict(self, o, deterministic=True):
+            return np.full(6, 0.3, np.float32), None
+
+    ctrl = PolicyController(Fixed(), interface="t1")
+    assert ctrl.output == "torque"
+    ctrl.reset(env.ref)
+    tau = ctrl.act(env._last_obs, env.ref)
+    q_r, qd_r, qdd_r = env.ref.at(env._last_obs.t)
+    np.testing.assert_allclose(tau, env._dyn.inverse(q_r, qd_r, qdd_r) + float(np.float32(0.3)) * TORQUE_ACTION_SCALE, rtol=1e-12)
+    # A joint-space PD expressed in the action space tracks the figure-8 without failing:
+    # the parameterization can represent a working controller.
+    done = False
+    while not done:
+        o = env._last_obs
+        q_r, qd_r, _ = env.ref.at(o.t)
+        w = np.array([1, 1, 1, .2, .2, .2])
+        a = np.clip((1000 * w * (q_r - o.q) + 60 * w * (qd_r - o.qd)) / TORQUE_ACTION_SCALE, -1, 1)
+        _, _, done, _, info = env.step(a.astype(np.float32))
+    assert not info["failed"]
+    assert info["speed_constraint_count"] == 0 and info["acceleration_constraint_count"] == 0
+
+
+def test_train_ppo_accepts_the_torque_interface():
+    from ppo.train import parse_args
+    assert parse_args(["--interface", "t1", "--reward", "tracking"]).interface == "t1"

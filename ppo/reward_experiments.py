@@ -40,7 +40,7 @@ def make_plan(root=ROOT):
                  model_dir=f"ppo/models/wrist_pose_{reward}_1m_seed0",
                  tensorboard_dir=f"ppo/logs/wrist_reward_comparison/tensorboard/{reward}",
                  report_dir=f"ppo/reports/wrist_reward_comparison/{reward}")
-            for reward in ("shaped", "tracking")]
+            for reward in ("shaped", "tracking_shared_cost")]
     return dict(created_at_utc=now(), algorithm="PPO", ppo_profile="standard", interface="v1",
                 jobs=jobs, total_transitions=2_000_000, concurrency=1,
                 wait_for="ppo/logs/tracking_figure8_position_1m_seed0/status.json",

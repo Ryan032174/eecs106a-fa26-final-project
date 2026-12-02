@@ -118,6 +118,19 @@ sees the same numbers. Optuna is seeded, so reruns give the same gains; stable r
 match to the printed digits across machines, while runs that go unstable can differ
 slightly (floating-point differences grow in an unstable loop).
 
+The Nov 29 PPO additions are separate runs, evaluated into their own files so the frozen
+ones are never overwritten (`make_figures.py` merges their PPO rows):
+
+```bash
+python scripts/train_ppo.py --task figure8 --cost position --reward tracking --seeds 0 1 2 --steps 1000000 --envs 6 --out-dir results/ppo_tracking_figure8
+python scripts/train_ppo.py --task wrist --cost pose --reward tracking --seeds 0 1 2 --steps 1000000 --envs 6 --out-dir results/ppo_tracking_wrist_pose
+# evaluate_velocity.py writes the frozen file names: back them up, evaluate, rename the
+# outputs to *_tracking.*, restore (see results/metrics_velocity_tracking.csv)
+python scripts/evaluate_velocity.py --task figure8 --cost position --ppo 0 1 2 --ppo-dir results/ppo_tracking_figure8
+```
+(The figure-8 seed 0 in the committed results is the pilot run, `results/ppo_tracking_pilot`,
+identical settings.)
+
 ## Watch a run
 
 ```bash
@@ -224,7 +237,7 @@ recovers completed returns of `-10000 * episode_cost`. All benchmark controllers
 share failure guards; failure padding prevents avoiding future penalties by
 ending an episode early. See the protocol for bounds, units and run commands.
 
-## Current results (simulation, frozen Nov 26)
+## Current results (simulation, frozen Nov 26; PPO additions Nov 29)
 
 Protocol: every controller tuned to convergence on the same 6 randomized plants per tuning
 seed (3 seeds) under the shared objective (stream cost + MPC-constraint penalty 1000 + failure
@@ -245,7 +258,9 @@ the mean over held-out plants, **L2 RMSE of the tool position** (mm) and RMS ori
 | VelPID+FF (feasible ref) | 0.73 | 4.40 mm |
 | PID-type, raw reference | 0.39-0.72 | FAIL |
 | PPO residual on PID+ModelFF (feasible ref) | 0.52 | 2.66 mm |
-| PPO | 6.58 | FAIL (27.5 mm at 0.25x) |
+| PPO, tracking reward (Nov 29, 1M steps) | 1.38 (+2 kg: 3.19, no failure) | FAIL (5.1-7.5 mm, 3.7-4.7 deg below full speed); breaks the speed/acceleration limits on all 3 seeds; +2 kg: FAIL at 3 of 4 speeds |
+| PPO, shaped reward | 6.58 (+2 kg: FAIL) | FAIL (27.5 mm at 0.25x) |
+| PPO, shaped reward, 10M steps (1 seed, Nov 28) | | 17.4 mm, 7.9 deg, no failure but limit violations; +2 kg: FAIL at 3 of 4 speeds |
 
 **Torque interface (simulation only), speed 1.0x:**
 
@@ -259,16 +274,25 @@ the mean over held-out plants, **L2 RMSE of the tool position** (mm) and RMS ori
 **Findings**
 
 * **Properly applied model-based control wins.** On the hard task the best controllers are
-  MPC on a feasible plan and NMPC (tied); PPO is 10-40x worse and fails at full speed.
+  MPC on a feasible plan and NMPC (tied). The best plain PPO (tracking reward) is about 6x
+  behind MPC on the figure-8 (1.38 vs 0.21 mm) and fails the wrist task at full speed.
   NMPC's earlier lead came from the infeasible reference the joint-space controllers were
   given, not from the controller.
 * **Residual RL is a complement, not a replacement.** A PPO correction on top of PID+ModelFF
   improves it 4-11 % on the figure-8 and 4-6 % on the fast part of the wrist task, removes the
   base's one +2 kg failure, but adds error where the base is already accurate (+40 % on the
   slow wrist runs). It stays well behind MPC.
-* **More PPO did not help:** 10M steps on the figure-8 ended where 3M did (about 3.9 mm
-  validation); an integral-feature / 100 Hz interface (v2) was worse (13.3 mm). The wrist PPO
-  was still improving at 3M; a 10M run is pending.
+* **The RL reward matters more than the training budget.** 10M steps ended where 3M did
+  (figure-8: about 3.9 mm validation; wrist/pose: no longer fails, but 13-17 mm with limit
+  violations and FAIL with +2 kg); an integral-feature / 100 Hz interface (v2) was worse
+  (13.3 mm). Marcos's tracking reward (`--reward tracking`: bonuses for joint, tool-position
+  and joint-velocity tracking) took the figure-8 from 6.58 to 1.38 mm at 1.0x in 1M steps,
+  3 seeds, with no failures, no limit violations and no failure with +2 kg. On the wrist task
+  the same reward breaks the speed/acceleration limits on every seed and fails at full speed
+  (5.1-7.5 mm below it; FAIL at 3 of 4 speeds with +2 kg): it only scales the
+  reward down by ~10 % per violation and pulls toward the raw IK reference, which is
+  infeasible there. A reward that works on one task did not transfer; the model-based
+  controllers used the same setup on both.
 * With an unmodeled +2 kg payload, MPC (feasible ref) stays under 1 mm everywhere. Tuned CTC
   fails on one seed (its tuner chose a very large integral limit); reported as found, the
   protocol was frozen before this test was looked at.
@@ -281,6 +305,7 @@ the mean over held-out plants, **L2 RMSE of the tool position** (mm) and RMS ori
 | No constraint handling under the shared penalty | PID-type 20-80 mm (Nov 25) | 0.2-4.4 mm with the shared servo limiter |
 | Placeholder sensor noise (1e-4 rad) | PID "unstable" on 2 of 3 seeds with +2 kg | stable with the measured 1.5e-5 rad |
 | Badly scaled RL reward | PPO 114 mm, not learning | 4-6.6 mm with the shaped reward |
+| Position-only RL reward | PPO 6.58 mm, joints drift (5.5 deg tilt in the hardware rehearsal, trips the joint guard) | 1.38 mm with the tracking reward (figure-8; fails the limits on the wrist task) |
 
 The last row is the same effect in the other direction: fairness applies to the RL baseline too.
 
