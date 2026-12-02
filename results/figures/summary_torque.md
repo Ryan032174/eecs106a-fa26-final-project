@@ -73,6 +73,8 @@
 | PID+g | FAIL | FAIL | FAIL | FAIL |
 | PID+g (feasible ref) | 0.21 | 0.29 | 0.40 | 0.70 |
 | MPC (feasible ref) | 0.10 | 0.15 | 0.28 | 0.62 |
+| PPO (tracking reward) | 2.16 | 3.86 | FAIL | FAIL |
+| PPO (PD-target actions) | 2.10 | 3.04 | FAIL | FAIL |
 
 ## wrist, pose cost: unmodeled +2 kg payload (out of distribution)
 
@@ -87,3 +89,5 @@
 | PID+g | FAIL | FAIL | FAIL | FAIL |
 | PID+g (feasible ref) | 0.46 | 0.59 | 0.71 | 0.96 |
 | MPC (feasible ref) | 0.18 | 0.24 | 0.36 | 0.66 |
+| PPO (tracking reward) | 3.31 | 5.50 | FAIL | FAIL |
+| PPO (PD-target actions) | 3.28 | 4.34 | FAIL | FAIL |

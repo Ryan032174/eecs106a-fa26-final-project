@@ -83,6 +83,7 @@
 | PPO | 27.54 | 28.11 | 29.02 | FAIL |
 | PPO (tracking reward) | 5.09 | 5.39 | 7.48 | FAIL |
 | PPO residual | 0.31 | 0.45 | 1.81 | 2.66 |
+| SAC (tracking reward) | 6.80 | 7.68 | 7.66 | 14.17 |
 
 ## wrist, pose cost: unmodeled +2 kg payload (out of distribution)
 
@@ -101,3 +102,4 @@
 | PPO | 37.51 | 41.47 | 42.50 | FAIL |
 | PPO (tracking reward) | FAIL | 17.75 | FAIL | FAIL |
 | PPO residual | 0.72 | 0.79 | 2.48 | 3.59 |
+| SAC (tracking reward) | 10.51 | 9.59 | 8.55 | 18.29 |
