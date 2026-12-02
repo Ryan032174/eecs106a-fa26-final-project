@@ -14,6 +14,8 @@ Exit code 1 = blocked (commit aborted), 0 = OK.
 from __future__ import annotations
 
 import re
+import hashlib
+import json
 import subprocess
 import sys
 from pathlib import Path
@@ -40,6 +42,19 @@ def candidate_files(check_all: bool) -> list[str]:
     return git("diff", "--cached", "--name-only", "--diff-filter=ACMR")
 
 
+def published_model(path: Path) -> bool:
+    """Allow only explicitly catalogued, checksum-matching published policies."""
+    if not path.parts or path.parts[0] != "trained_models" or path.suffix.lower() not in {".zip", ".pkl"}:
+        return False
+    try:
+        catalog = json.loads(Path("trained_models/catalog.json").read_text(encoding="utf-8"))
+        record = catalog["files"][path.relative_to("trained_models").as_posix()]
+        return (path.stat().st_size == record["bytes"]
+                and hashlib.sha256(path.read_bytes()).hexdigest() == record["sha256"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+
+
 def main() -> int:
     unknown = [a for a in sys.argv[1:] if a != "--all"]
     if unknown:
@@ -53,7 +68,7 @@ def main() -> int:
         p = Path(f)
         if not p.is_file():
             continue
-        if p.suffix.lower() in FORBIDDEN_SUFFIXES:
+        if p.suffix.lower() in FORBIDDEN_SUFFIXES and not published_model(p):
             problems.append(f"{f}: forbidden file type ({p.suffix})")
         if FORBIDDEN_PARTS.intersection(p.parts):
             problems.append(f"{f}: inside a folder that must never be committed")

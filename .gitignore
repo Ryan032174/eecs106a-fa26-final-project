@@ -20,6 +20,10 @@ results/ppo_*
 *.pth
 *.ckpt
 
+# Explicitly published policies are verified against trained_models/catalog.json.
+!trained_models/**/*.zip
+!trained_models/**/*.pkl
+
 # Editors / OS
 .vscode/
 .idea/
