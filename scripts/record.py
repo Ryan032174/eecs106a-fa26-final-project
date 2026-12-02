@@ -83,6 +83,12 @@ def render_rollout(env, r, width, height, fps, magnify, slowmo, cam=None):
     idx = list(range(0, len(r.t), stride))
     cam = cam or auto_camera(r.tcp_ref)
     frames = []
+    # allow frames larger than the model's default 640x480 offscreen buffer, and light the scene
+    # for slides (the defaults render the black arm very dark)
+    env.model.vis.global_.offwidth = max(int(env.model.vis.global_.offwidth), width)
+    env.model.vis.global_.offheight = max(int(env.model.vis.global_.offheight), height)
+    env.model.vis.headlight.ambient[:] = np.maximum(env.model.vis.headlight.ambient, 0.35)
+    env.model.vis.headlight.diffuse[:] = np.maximum(env.model.vis.headlight.diffuse, 0.7)
     with mujoco.Renderer(env.model, height, width) as renderer:
         for k in idx:
             env.data.qpos[:] = r.q[k]
@@ -138,19 +144,21 @@ def main():
     ap.add_argument("--elevation", type=float, help="camera elevation, deg")
     ap.add_argument("--distance", type=float, help="camera distance, m")
     ap.add_argument("--out", help="file name without extension (default from the settings)")
+    ap.add_argument("--still", type=float, default=None, metavar="FRACTION",
+                    help="also save one frame as a PNG, at this fraction of the clip (e.g. 0.8)")
     args = ap.parse_args()
 
     known = set(NAMES + TORQUE_NAMES) | {"PPO", "PPO residual"}
     for name in args.controllers:
         if name not in known:
             raise SystemExit(f"unknown controller {name!r}")
-        if name.startswith("PPO") and args.mode != "velocity":
-            raise SystemExit("PPO is trained on the velocity interface only")
 
     runs = []
     for name in args.controllers:
         ctrl = make_controller(name, args.task, args.cost, args.tuning_seed, args.ppo_seed, args.mode,
                                args.ppo_dir)
+        if getattr(ctrl, "output", args.mode) != args.mode:   # a policy runs only on the interface it was trained on
+            raise SystemExit(f"{name} was trained on the {ctrl.output} interface; use --mode {ctrl.output}")
         env, r = simulate(ctrl, args.task, args.speed, args.payload, mode=args.mode)
         runs.append((name, env, r))
     # one camera for every panel, framed on the longest (completed) reference
@@ -183,6 +191,10 @@ def main():
                                 + [c.replace(" (feasible ref)", "-feas").replace("+", "p") for c in args.controllers]
                                 + ([f"payload{args.payload:g}"] if args.payload else []))
     from PIL import Image
+    if args.still is not None:
+        png = out_dir / f"{stem}.png"
+        Image.fromarray(clip[min(len(clip) - 1, int(args.still * (len(clip) - args.fps)))]).save(png)
+        print("saved", png.relative_to(ROOT))
     gif = out_dir / f"{stem}.gif"
     images = [Image.fromarray(f) for f in clip]
     images[0].save(gif, save_all=True, append_images=images[1:], duration=int(1000 / args.fps), loop=0)

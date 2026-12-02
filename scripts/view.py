@@ -112,10 +112,10 @@ def main():
     ap.add_argument("--loop", action="store_true", help="replay until the window is closed")
     args = ap.parse_args()
 
-    if args.controller == "PPO" and args.mode != "velocity":
-        raise SystemExit("PPO is trained on the velocity interface only")
     ctrl = make_controller(args.controller, args.task, args.cost, args.tuning_seed, args.ppo_seed, args.mode,
                            args.ppo_dir)
+    if getattr(ctrl, "output", args.mode) != args.mode:   # a policy runs only on the interface it was trained on
+        raise SystemExit(f"{args.controller} was trained on the {ctrl.output} interface; use --mode {ctrl.output}")
     env, r = simulate(ctrl, args.task, args.speed, args.payload, mode=args.mode)
     if r.failed:
         print(f"episode ended early at t = {r.t[-1]:.2f} s: {r.failure_reason} (shared failure rule; "
