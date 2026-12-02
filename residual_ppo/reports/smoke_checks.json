@@ -1,0 +1,67 @@
+{
+  "description": "128-transition pipeline checks, not full training results",
+  "checks": [
+    {
+      "task": "figure8",
+      "cost": "position",
+      "reward": "shaped",
+      "transitions": 128,
+      "workers": 2,
+      "completed": true,
+      "selected_step": 0,
+      "final_step": 128,
+      "validation_failures": 0
+    },
+    {
+      "task": "figure8",
+      "cost": "position",
+      "reward": "tracking",
+      "transitions": 128,
+      "workers": 2,
+      "completed": true,
+      "selected_step": 0,
+      "final_step": 128,
+      "validation_failures": 0,
+      "benchmark_evaluation": {
+        "episodes": 40,
+        "failures": 0,
+        "controllers": [
+          "PID+ModelFF (feasible ref)",
+          "PPO residual"
+        ],
+        "description": "tiny PPO smoke checkpoint; this is not a trained performance result"
+      }
+    },
+    {
+      "task": "wrist",
+      "cost": "pose",
+      "reward": "shaped",
+      "transitions": 128,
+      "workers": 2,
+      "completed": true,
+      "selected_step": 0,
+      "final_step": 128,
+      "validation_failures": 0
+    },
+    {
+      "task": "wrist",
+      "cost": "pose",
+      "reward": "tracking",
+      "transitions": 128,
+      "workers": 2,
+      "completed": true,
+      "selected_step": 0,
+      "final_step": 128,
+      "validation_failures": 0,
+      "benchmark_evaluation": {
+        "episodes": 40,
+        "failures": 10,
+        "controllers": [
+          "PID+ModelFF (feasible ref)",
+          "PPO residual"
+        ],
+        "description": "tiny PPO smoke checkpoint; this is not a trained performance result"
+      }
+    }
+  ]
+}

@@ -25,6 +25,9 @@ SAC uses that same runtime and the unchanged benchmark environment; see
 [SAC training and evaluation](sac/README.md). The earlier `tracking-v3` SAC run is
 experimental and excluded from the frozen tables; its provenance and diagnostic
 scores are in the [integration audit](sac/reports/INTEGRATION_AUDIT.md).
+For residual PPO with both benchmark-shaped and millimetre tracking rewards,
+see [the separate residual PPO runner](residual_ppo/README.md), including prepared
+figure-eight/position and near-singular wrist/pose runs.
 Training writes live TensorBoard events to `out-dir/tensorboard`; see the
 [PPO protocol](docs/PPO_BENCHMARK.md#live-tensorboard-and-the-wsl-runtime) for the
 dashboard command and the WSL runner for hosts that block native Windows DLLs.
