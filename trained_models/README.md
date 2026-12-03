@@ -5,18 +5,6 @@ explicitly requested for sharing in Git. `catalog.json` records each task, cost,
 reward, training status, selected step, recorded training budget and SHA-256.
 All available models here use training seed 0.
 
-| Algorithm | Task | Reward | Selected step | Run status |
-|---|---|---|---:|---|
-| PPO | circle/position | experimental tracking-v3 | 1,200,000 | complete at 1.5M |
-| PPO | figure8/position | shaped | 1,000,000 | interrupted at 1.428M of 3M |
-| PPO | figure8/position | tracking | 700,000 | complete at 1M |
-| PPO | figure8/position | tracking_1mm_bonus | 1,000,000 | complete at 1M |
-| PPO | wrist/pose | shaped | 300,000 | complete at 1M |
-| PPO | wrist/pose | tracking | 800,000 | complete at 1M |
-| SAC | circle/position | experimental tracking-v3 | 700,000 | complete at 1M |
-| SAC | figure8/position | shaped | 400,000 | complete at 1M |
-| Residual PPO | figure8/position | shaped | 200,000 | snapshot of active 1M run |
-
 No trained SAC wrist policy or other new residual PPO task/reward checkpoints
 were available locally at publication. Queued jobs are not represented as
 completed models. The historical circle experiments use a different control
@@ -58,17 +46,17 @@ immutable publication snapshot.
 
 Each published checkpoint has its own README beside its policy files. These documents describe the saved snapshot, not automatically updated live training.
 
-| Algorithm | Task | Reward | Run status at publication | Setup |
-|---|---|---|---|---|
-| PPO | circle/position | tracking-v3 | complete | [Experiment setup](ppo/circle_position_experimental/README.md) |
-| PPO | figure8/position | shaped | interrupted | [Experiment setup](ppo/figure8_position_shaped/README.md) |
-| PPO | figure8/position | tracking | complete | [Experiment setup](ppo/figure8_position_tracking/README.md) |
-| PPO | figure8/position | tracking_1mm_bonus | complete | [Experiment setup](ppo/figure8_position_tracking_1mm_bonus/README.md) |
-| PPO | wrist/pose | shaped | complete | [Experiment setup](ppo/wrist_pose_shaped/README.md) |
-| PPO | wrist/pose | tracking | complete | [Experiment setup](ppo/wrist_pose_tracking/README.md) |
-| SAC | circle/position | tracking-v3 | complete | [Experiment setup](sac/circle_position_experimental/circle_seed0/README.md) |
-| SAC | figure8/position | shaped | complete | [Experiment setup](sac/figure8_position_shaped/figure8_position_seed0/README.md) |
-| Residual PPO | figure8/position | shaped | in_progress_snapshot | [Experiment setup](residual_ppo/figure8_position_shaped/README.md) |
+| Algorithm | Task | Reward | Selected step | Run status at publication | Setup |
+|---|---|---|---:|---|---|
+| PPO | circle/position | tracking-v3 | 1,200,000 | complete | [Experiment setup](ppo/circle_position_experimental/README.md) |
+| PPO | figure8/position | shaped | 1,000,000 | interrupted | [Experiment setup](ppo/figure8_position_shaped/README.md) |
+| PPO | figure8/position | tracking | 700,000 | complete | [Experiment setup](ppo/figure8_position_tracking/README.md) |
+| PPO | figure8/position | tracking_1mm_bonus | 1,000,000 | complete | [Experiment setup](ppo/figure8_position_tracking_1mm_bonus/README.md) |
+| PPO | wrist/pose | shaped | 300,000 | complete | [Experiment setup](ppo/wrist_pose_shaped/README.md) |
+| PPO | wrist/pose | tracking | 800,000 | complete | [Experiment setup](ppo/wrist_pose_tracking/README.md) |
+| SAC | circle/position | tracking-v3 | 700,000 | complete | [Experiment setup](sac/circle_position_experimental/circle_seed0/README.md) |
+| SAC | figure8/position | shaped | 400,000 | complete | [Experiment setup](sac/figure8_position_shaped/figure8_position_seed0/README.md) |
+| Residual PPO | figure8/position | shaped | 200,000 | in_progress_snapshot | [Experiment setup](residual_ppo/figure8_position_shaped/README.md) |
 
 ## Additional residual experiments observed December 3, 2026
 
