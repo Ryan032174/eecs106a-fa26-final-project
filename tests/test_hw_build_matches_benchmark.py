@@ -79,3 +79,9 @@ def test_pid_g_rate_mismatch_is_reported():
 
     node_make("PID+g", str(GAINS), 0, {}, 100.0, Log())
     assert any("tuned at 125 Hz" in m for m in msgs), msgs
+
+
+def test_missing_gains_file_is_refused_not_silently_untuned(tmp_path):
+    """A mistyped gains path (e.g. UR7E_BENCH_ROOT unset) must stop the node, not run untuned PID+g."""
+    with pytest.raises(ValueError, match="not found"):
+        node_make("PID+g", str(tmp_path / "missing.json"), 0, {"kp": 10.0}, 100.0, _Log())

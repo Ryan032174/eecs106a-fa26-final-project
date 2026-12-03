@@ -49,7 +49,9 @@ EXTRA_PPO = [("_tracking", "PPO", "PPO (tracking reward)"),
 # Later classical evaluations in their own folder (path relative to results/, {mode}/{sfx} filled in):
 # only the named controller's rows are merged in, under the shown name, right after that controller.
 # (path template, controller name in that file, name shown in the figures)
-EXTRA_FILES = [("v2/metrics_{mode}{sfx}.csv", "PID+ModelFF (feasible ref)", "PID+ModelFF refined (feasible ref)")]
+EXTRA_FILES = [("v2/metrics_{mode}{sfx}.csv", "PID+ModelFF (feasible ref)", "PID+ModelFF refined (feasible ref)"),
+               # matched-rate check: MPC re-tuned at PPO's 50 Hz (results/tuned_gains_velocity_dr_matched50hz.json)
+               ("metrics_{mode}{sfx}_matched50hz.csv", "MPC (feasible ref)", "MPC at 50 Hz (feasible ref)")]
 
 # colours: validated categorical palette (dataviz reference instance), fixed order
 FAMILY = {"PID-type": "#2a78d6", "model-based": "#1baf7a", "RL": "#eb6834"}
@@ -63,6 +65,7 @@ COLOR = {"VelPID+FF": "#2a78d6", "PID+FF": "#2a78d6", "PID+g": "#eb6834", "PID+M
          "PPO residual": "#e87ba4", "PPO (tracking reward)": "#008300",
          # Mihir's refined PID+ModelFF: same colour as PID+ModelFF, dotted line / square markers
          "PID+ModelFF refined": "#eda100",
+         "MPC at 50 Hz": "#1baf7a",
          # torque-only (no residual there) and velocity-only rows reuse colours free in their figures
          "PPO (PD-target actions)": "#e87ba4", "SAC (tracking reward)": "#5b5b5b"}
 
@@ -200,7 +203,7 @@ def speed_plot(mode, task, sfx, data, order, out):
         v = np.array([median_or_fail(data.get((HELDOUT, c, s))) for s in speeds])
         col = color_of(c)
         raw = c + " (feasible ref)" in order    # raw-reference twin of a feasible-ref controller
-        fmt = "--o" if raw else (":s" if "refined" in c else "-o")
+        fmt = "--o" if raw else (":s" if ("refined" in c or "50 Hz" in c) else "-o")
         ax.plot(speeds, v, fmt, color=col, lw=2, ms=4.5, label=c)
         fails = [s for s, x in zip(speeds, v) if not np.isfinite(x)]
         if fails:

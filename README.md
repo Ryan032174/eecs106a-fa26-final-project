@@ -57,7 +57,7 @@ ur7e_bench/
   references.py               tasks: figure8 and wrist (hard) -> IK -> q, qd, qdd (+ shared preview)
   env.py                      shared env, 1 kHz physics; modes torque / position / velocity
   randomization.py            single source of domain randomization (tuning AND RL use it)
-  rl_env.py                   Gymnasium env for RL (velocity actions at 50 Hz, 10-step preview)
+  rl_env.py                   Gymnasium env for RL (v1: velocity actions at 50 Hz; t1/t2: torque actions at 100 Hz; 0.2 s preview)
   policy_interface.py         shared 90 observations and residual-action mapping
   constraints.py              MPC bounds, nominal offset observer and PPO penalties
   metrics.py                  tracking metrics (norms stated) and the shared episode cost
@@ -66,7 +66,7 @@ ur7e_bench/
   controllers/mpc.py          linear joint-space MPC on the servo model (OSQP, offset-free)
   controllers/pid_gravity.py  PID+g: Lab 7 joint PID with bounded integral (velocity), PID+g+ID ff (torque)
   controllers/nmpc.py         task-space NMPC (real-time iteration)
-  controllers/limiter.py      shared speed/servo-acceleration limiter (MPC's constraint box) for VelPID+FF and PID+g
+  controllers/limiter.py      shared speed/servo-acceleration limiter (MPC's constraint box) for VelPID+FF, PID+g, PID+ModelFF (built in) and PPO residual; plain PPO/SAC are not limited (penalty only)
   controllers/model_ff.py     PID + model-based feedforward (delay preview, servo-lag inversion) on the velocity interface (Mihir)
   controllers/torque_mpc.py   torque-interface MPC and task-space NMPC (inverse-dynamics MPC, OSQP)
   controllers/learned.py      wraps a trained policy (plain or residual) as a controller
@@ -84,6 +84,10 @@ scripts/
   view.py                     replay a controller run in the MuJoCo 3D viewer
   record.py                   render controller runs side by side to GIF/MP4 for slides
   make_figures.py             presentation figures + summary tables from results/
+  make_heatmaps.py            heatmap summaries (results per interface, robustness sweep)
+  make_rollout_figure.py      one rollout per controller: path vs reference, error over time
+  make_clips.py               side-by-side presentation clips via record.py
+  robustness_sweep.py         one-factor-at-a-time robustness sweep (evaluation only)
   export_policy.py            trained PPO policy -> NumPy .npz for the lab PC (no PyTorch there)
   hw_rehearse.py              the hardware node's code path against the simulator (predictions, no-motion check)
   view_rollout.py             live MuJoCo viewer of one run: push the arm (Ctrl + right-drag) while it tracks
@@ -94,12 +98,12 @@ scripts/
 docs/                         lab-session checklists; PID_GRAVITY.md (PID+g equations)
 ros2/pid_gravity_control/     ROS 2 node: runs any ur7e_bench velocity controller (and exported PPO policies) on the lab UR7e;
                               ROS-free parts in pid_gravity_control/build.py
-tests/                        test_core.py (behaviour), test_files.py (every file is the right file)
+tests/                        test_core.py (behaviour), test_files.py (every file is the right file), plus PPO/SAC/robustness/hardware-build tests
 ```
 
 ## Reproduce the results
 
-One command regenerates everything in `results/` (tuned gains, metrics CSVs, plots):
+One command regenerates the frozen Nov 26 results (tuned gains, metrics CSVs, plots); it does not rerun the later additions (tracking-reward PPO, PPO residual, SAC, torque PPO t1/t2, results/v2/, robustness sweep, figures/heatmaps):
 
 ```bash
 python scripts/reproduce.py --jobs 7      # 6 tuning jobs + PPO training (3 seeds), then all evaluations (overnight)
@@ -177,13 +181,17 @@ code does), never commands more than 1 rad/s, aborts to zero if the joint leaves
 |---|---|
 | Same interface | per comparison, every controller outputs joint velocities through the same servo model, or joint torques through the same direct_torque model |
 | Same safety limits | velocity commands are clipped at the speed limit; in torque mode a joint over its speed limit is a protective stop, charged in the cost for every step not completed |
-| Same information | same joint reference, same sensor noise, nominal model only, never the plant. Preview: PPO gets 10 future joint positions; MPC/NMPC also use future velocities (a known difference) |
+| Same information | same joint reference, same sensor noise, nominal model only, never the plant. Preview: PPO/SAC get 10 future joint positions (0.2 s); MPC/NMPC use future positions and velocities over the same 0.2 s; PID+ModelFF looks ahead by the servo delay; t1/t2 also get the reference's inverse-dynamics feedforward (known differences) |
 | Same objective | PPO's objective for everyone: `metrics.ppo_episode_cost` = shared stream cost (`stream-cost-v1`, `--cost position` or `pose`) + failure surrogate + MPC-constraint penalty (weight 1000 for every controller, decided Nov 24); PPO learns from a rescaled version of it (`rl_env` reward_mode "shaped": per-decision cost x1e3 floored at -50, capped failure charge, normalized rewards), because the raw objective's failure terms are ~1e6x the tracking terms and PPO then learns only "don't fail" (Nov 24 run); its checkpoints are still selected, and it is scored, on the exact objective; see docs/PPO_BENCHMARK.md |
 | Same failure rule | joint error > 0.5 rad from the tracked joint reference, a sample cost >= 0.05, a non-finite state, or (torque) a joint over its speed limit ends the episode for every controller; a failed episode scores infinity in the benchmark |
-| Tuned as well as possible | Optuna TPE, 3 seeds, each run until converged (<1% gain over 30 trials, 40-200 trials); per-joint PID gains; every MPC/NMPC picks its rate among those whose solve fits the step (velocity: MPC 50/100/250 Hz, NMPC 50/100 Hz; torque: 50/100 Hz); search ranges widened wherever an optimum hit a non-physical bound; convergence curves in `results/convergence_*.png` |
+| Tuned as well as possible | Optuna TPE, 3 seeds, each run until converged (<1% gain over 30 trials, 40-200 trials); per-joint PID gains; every MPC/NMPC picks its rate among those whose solve fits the step (velocity: MPC 50/100/250 Hz, NMPC 50/100 Hz; torque: 50/100 Hz; see the Decision rate row for the rates chosen); search ranges widened wherever an optimum hit a non-physical bound; convergence curves in `results/convergence_*.png` |
 | Same data | the same 6 randomized plants per seed (`randomization.py`) |
 | Properly applied baselines | joint-space controllers also run on a feasible re-planned reference (`... (feasible ref)`), scored against the original task |
 | Held-out testing | 4 plants from an unused seed, plus +2 kg payload outside the training range |
+| Decision rate (not equal) | velocity: PPO, SAC 50 Hz; PPO residual 50 Hz on a 500 Hz PID+ModelFF; PID+g 125 Hz; MPC 250 Hz (its tuner's pick); NMPC 100 Hz (50 Hz on some wrist/pose seeds); VelPID+FF, PID+ModelFF 500 Hz. torque: PPO t1/t2 100 Hz; MPC 100 Hz; NMPC 50-100 Hz; PID+FF, PID+g, CTC 500 Hz. Matched-rate check: MPC (feasible ref) re-tuned at 50 Hz (`results/tuned_gains_velocity_dr_matched50hz.json`) |
+| Reference (not equal) | "(feasible ref)" rows track an offline re-planned joint reference within speed/acceleration limits; PPO, SAC, t1, t2 track the raw IK reference (wrist: 1.7x the speed limit at 1.0x) |
+| Budget (not equal) | classical: Optuna 40-200 trials x 6 plants x 3 seeds; PPO shaped 3M steps (10M: 1 seed), PPO tracking 1M, SAC 1M, t1 3M, t2 1M steps per seed |
+| Action authority | PPO/SAC: qd_ref +/-0.5 rad/s around the reference, no limiter; PPO residual +/-0.05 rad/s inside the limiter; classical: full range behind the limiter or MPC's QP |
 
 Label every result with its interface, decision rate, task and cost.
 
@@ -248,6 +256,7 @@ the mean over held-out plants, **L2 RMSE of the tool position** (mm) and RMS ori
 | Controller | figure8 / position | wrist / pose |
 |---|---|---|
 | MPC (feasible ref) | **0.21** | **0.64 mm, 1.44 deg** |
+| MPC (feasible ref) re-tuned at 50 Hz, PPO's decision rate (Dec 3, same tuner, plants and seeds) | 0.45 (+2 kg: 0.81) | not run |
 | NMPC (task space) | 0.46 | 0.62 mm, 1.27 deg |
 | MPC (raw IK reference) | 0.33 | 15.4 mm, 5.8 deg |
 | PID+g (feasible ref) | 0.45 | 3.55 mm |
@@ -257,8 +266,8 @@ the mean over held-out plants, **L2 RMSE of the tool position** (mm) and RMS ori
 | PID-type, raw reference | 0.39-0.72 | FAIL |
 | PPO residual on PID+ModelFF (feasible ref) | 0.52 | 2.66 mm |
 | PPO, tracking reward (Nov 29, 1M steps) | 1.38 (+2 kg: 3.19, no failure) | FAIL (5.1-7.5 mm, 3.7-4.7 deg below full speed); breaks the speed/acceleration limits on all 3 seeds; +2 kg: FAIL at 3 of 4 speeds |
-| SAC, tracking reward (Nov 30, 1M steps, 3 seeds) | 10.38 (+2 kg: 10.21, no failure); later checkpoints break the acceleration limit, so selection on the shared objective keeps early ones | 14.17 mm, 5.3 deg (+2 kg: 18.29), no failure but about 60 joint-speed-limit violations per run at 1.0x (39 at 0.75x, none at 0.5x and below) |
-| PPO, shaped reward | 6.58 (+2 kg: FAIL) | FAIL (27.5 mm at 0.25x) |
+| SAC, tracking reward (Nov 30, 1M steps, 3 seeds) | 10.38 (+2 kg: 10.21, no failure); later checkpoints break the acceleration limit, so selection on the shared objective keeps early ones | 14.17 mm, 5.3 deg (+2 kg: 18.29), no failure but about 62 joint-speed and 42 acceleration-limit violations per run at 1.0x (about 39 speed at 0.75x; none at 0.25x) |
+| PPO, shaped reward (3M steps) | 6.58 (+2 kg: 9.00, no failure) | FAIL (27.5 mm at 0.25x) |
 | PPO, shaped reward, 10M steps (1 seed, Nov 28) | | 17.4 mm, 7.9 deg, no failure but limit violations; +2 kg: FAIL at 3 of 4 speeds |
 
 **Torque interface (simulation only), speed 1.0x:**
@@ -274,7 +283,7 @@ the mean over held-out plants, **L2 RMSE of the tool position** (mm) and RMS ori
 
 **Robustness sweep (figure-8, 1.0x, velocity interface; no retuning or retraining; 3 held-out plants x 3 seeds):**
 one factor changed at a time, everything else nominal. L2 position RMSE (mm); full table and figure:
-`results/figures/robustness_sweep.md` / `.png` (`python scripts/robustness_sweep.py`).
+`results/figures/robustness_sweep.md` / `.png` (`python scripts/robustness_sweep.py --plants 3`).
 
 | Controller | nominal | servo time constant x2 | servo delay 12 ms (nominal 4) | link mass and inertia x1.2 | unmodeled payload 3 kg | sensor noise x100 | control rate x0.25 |
 |---|---|---|---|---|---|---|---|
@@ -310,6 +319,11 @@ one factor changed at a time, everything else nominal. L2 position RMSE (mm); fu
   reward down by ~10 % per violation and pulls toward the raw IK reference, which is
   infeasible there. A reward that works on one task did not transfer; the model-based
   controllers used the same setup on both.
+* **The decision rate explains part of the gap, not all of it.** MPC chose 250 Hz in tuning while
+  PPO and SAC decide at 50 Hz. Re-tuned at 50 Hz with the same protocol, MPC still gets 0.45 mm on the
+  figure-8 at 1.0x (+2 kg: 0.81) against PPO's 1.38 (3.19): 3x instead of 6.6x. On the torque
+  interface MPC, NMPC and both RL variants all decide at 100 Hz. The tuner put MPC's disturbance gain
+  at the edge of its range (0.98-1.0 of [0.02, 1]) at 50 Hz, so a wider range might do slightly better.
 * **Torque-level RL learns, but stays behind.** With the reference's inverse-dynamics feedforward
   given to it (as CTC has), PPO learns to close the loop on torques: 2.57 mm on the figure-8 at
   1.0x, no failures, also with +2 kg, with a 3M-step budget (short pilots still failed the
@@ -318,11 +332,11 @@ one factor changed at a time, everything else nominal. L2 position RMSE (mm); fu
   task both fail from 0.75x on the joint speed limit: like velocity PPO they follow the raw joint
   reference (1.7x the speed limit at 1.0x), while MPC on a feasible plan stays at 0.62 mm
   and PID/CTC at 0.70-0.73 mm. SAC on the wrist task completes the path at 1.0x (14 mm) only by breaking the
-  joint speed limit about 60 times per run.
+  joint speed limit about 60 times per run (and the acceleration limit about 40 times).
 * **Robustness depends on structure, not on learned vs model-based.** With the servo twice as
   slow, PPO's error grows 6x and the residual fails, while MPC, NMPC and the refined PID+ModelFF
-  stay under 0.8 mm. Unmodeled delay hurts the predictive controllers most (MPC 0.23 -> 3.19 mm,
-  NMPC 0.46 -> 4.64 mm at 12 ms) and PID+g least (0.57 mm). The frozen PID+ModelFF fails under
+  stay under 0.8 mm. Unmodeled delay hurts the predictive controllers a lot (MPC 0.23 -> 3.19 mm,
+  NMPC 0.46 -> 4.64 mm at 12 ms; VelPID+FF degrades even more, 0.74 -> 16.24 mm) and PID+g least (0.57 mm). The frozen PID+ModelFF fails under
   servo lag, delay and 3 kg; with anti-windup (refined) it never fails, so that fragility was
   integrator windup. RL was trained with randomized payload, gripper and friction but not servo
   dynamics; the classical gains were tuned at the nominal servo, so neither side saw these changes.
@@ -392,7 +406,7 @@ PolyScope 5.23+ (version on the pendant still to be checked).
 
 * The simulator streams commands at 500 Hz with a pi rad/s cap; the course path is about 100 Hz from Python with a 1 rad/s cap.
 * The velocity-servo model (50 rad/s, 4 ms, 40 rad/s^2) is a placeholder until step tests.
-* The constraint penalty (1000 per violated joint limit per 20 ms) dominates the tracking cost; every velocity controller therefore runs behind the same servo limiter MPC enforces (`controllers/limiter.py`, decided Nov 25).
+* The constraint penalty (1000 per violated joint limit per 20 ms) dominates the tracking cost; every classical velocity controller and the PPO residual therefore run behind the same servo limiter MPC enforces (`controllers/limiter.py`, decided Nov 25); plain PPO and SAC are only penalized.
 * Hardware: `docs/HARDWARE_KIT.md` (NumPy policy export, node support for every controller, `scripts/hw_rehearse.py`). Dry runs on the lab arm (Nov 29): node loop 10 ms median; no closed-loop tracking result is in the repo yet.
 * Torque-mode RL (PPO `--interface t1` / `t2`) and SAC are trained and evaluated on the figure-8 and the wrist task (pose cost); SAC is velocity-only. RL follows the raw joint reference (no feasible re-planning for RL). The hardware node refuses torque policies.
 * Units of `/joint_states` effort are unverified (probably motor current).

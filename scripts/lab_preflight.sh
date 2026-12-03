@@ -30,7 +30,7 @@ done
 echo "== 4. rehearsal of the shortlist (figure-8, 0.25x, node code path)"
 python3 scripts/hw_rehearse.py --all --speed 0.25 | tee /tmp/rehearse_preflight.txt
 n_ok=$(grep -c " ok:" /tmp/rehearse_preflight.txt)
-[ "$n_ok" -ge 4 ]; check $? "rehearsal: $n_ok of 5 controllers ok"
+[ "$n_ok" -ge 5 ]; check $? "rehearsal: $n_ok of 5 controllers ok"
 
 echo
 echo "== summary: ${#ok[@]} ok, ${#bad[@]} failed"

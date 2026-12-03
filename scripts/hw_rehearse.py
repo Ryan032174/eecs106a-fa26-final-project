@@ -106,6 +106,7 @@ def main():
     ap.add_argument("--rate-hz", type=float, default=100.0, help="node loop rate (PPO needs a multiple of 50)")
     ap.add_argument("--payload", type=float, default=0.0)
     ap.add_argument("--v-max", type=float, default=1.0)
+    ap.add_argument("--a-max", type=float, default=3.0, help="node acceleration limit (0.4x needs 6.0)")
     args = ap.parse_args()
 
     jobs = []
@@ -124,7 +125,7 @@ def main():
         try:
             r = rehearse(name, gains_file=args.gains_file, policy_file=policy, seed=args.tuning_seed,
                          task=args.task, speed=args.speed, rate_hz=args.rate_hz, payload=args.payload,
-                         v_max=args.v_max, quiet=args.all)
+                         v_max=args.v_max, a_max=args.a_max, quiet=args.all)
         except (ValueError, KeyError) as exc:
             print(f"{name:28s} ERROR: {exc}")
             continue

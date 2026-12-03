@@ -53,7 +53,7 @@ COMMON = ["--width", "640", "--height", "600", "--still", "0.8"]
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--only", nargs="+", choices=sorted(CLIPS), help="render only these clips")
-    ap.add_argument("--ppo-root", default=".", help="folder the policy paths are relative to")
+    ap.add_argument("--ppo-root", default=str(ROOT), help="folder the policy paths are relative to")
     args = ap.parse_args(argv)
     failed = []
     for name in args.only or CLIPS:

@@ -2,7 +2,7 @@
 
 For slides: shows WHAT the numbers in the tables mean. Same simulation as view.py / record.py
 (frozen gains, measured sensor noise, nominal plant, one noise seed). The path panel magnifies
-each controller's deviation from the reference (--magnify, default 25x) so sub-millimetre
+each controller's deviation from the reference (--magnify, default 10x, as in the clips) so sub-millimetre
 errors are visible; the error panel shows the true L2 position error.
 
     python scripts/make_rollout_figure.py                                     # classical only
@@ -41,6 +41,28 @@ def plane_coords(ref):
     return c, vt[:2]
 
 
+def pick_seed(name, args):
+    """Tuning seed for a classical controller: as given, or the one with the median held-out 1.0x RMSE."""
+    if args.tuning_seed != "median":
+        return int(args.tuning_seed)
+    import csv
+    sfx = "_wrist_pose" if args.cost == "pose" else ""
+    path = ROOT / "results" / f"metrics_velocity{sfx}.csv"
+    per = {}
+    if path.exists():
+        with open(path, newline="") as f:
+            for row in csv.DictReader(f):
+                if (row["controller"] == name and float(row["speed"]) == args.speed
+                        and row["scenario"].startswith("held-out")):
+                    per.setdefault(int(row["tuning_seed"]), []).append(float(row["ee_rmse_mm"]))
+    if not per:
+        return 0
+    ranked = sorted(per, key=lambda s: np.mean(per[s]))
+    seed = ranked[len(ranked) // 2]
+    print(f"{name}: tuning seed {seed} (median held-out RMSE at {args.speed:g}x)")
+    return seed
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--task", default="figure8")
@@ -49,8 +71,13 @@ def main(argv=None):
     ap.add_argument("--controllers", nargs="+", default=["MPC (feasible ref)", "PID+g (feasible ref)"])
     ap.add_argument("--ppo-dir", default=None, help="add 'PPO (tracking reward)' from this folder (seed 0)")
     ap.add_argument("--sac-dir", default=None, help="add 'SAC (tracking reward)' from this folder (seed 0)")
-    ap.add_argument("--magnify", type=float, default=25.0)
+    ap.add_argument("--magnify", type=float, default=10.0)
     ap.add_argument("--seed", type=int, default=0, help="noise seed of the rollout")
+    ap.add_argument("--tuning-seed", default="median",
+                    help="classical gains seed: 0, 1, 2 or 'median' (the seed whose held-out 1.0x RMSE is the "
+                         "median, so the picture matches the tables)")
+    ap.add_argument("--ppo-label", default="PPO (tracking reward)")
+    ap.add_argument("--sac-label", default="SAC (tracking reward)")
     args = ap.parse_args(argv)
 
     import matplotlib
@@ -60,18 +87,18 @@ def main(argv=None):
 
     runs = []
     for name in args.controllers:
-        runs.append((name, make_controller(name, args.task, args.cost, 0, 0)))
+        runs.append((name, make_controller(name, args.task, args.cost, pick_seed(name, args), 0)))
     if args.ppo_dir:
-        runs.append(("PPO (tracking reward)", make_controller("PPO", args.task, args.cost, 0, 0, ppo_dir=args.ppo_dir)))
+        runs.append((args.ppo_label, make_controller("PPO", args.task, args.cost, 0, 0, ppo_dir=args.ppo_dir)))
     if args.sac_dir:
         from sac.controller import load_sac
-        runs.append(("SAC (tracking reward)", load_sac(args.sac_dir, 0, task=args.task, cost=args.cost)))
+        runs.append((args.sac_label, load_sac(args.sac_dir, 0, task=args.task, cost=args.cost)))
 
     results = []
     for name, ctrl in runs:
         _, r = simulate(ctrl, args.task, args.speed, 0.0, seed=args.seed)
         err_mm = 1000 * np.linalg.norm(r.tcp - r.tcp_ref, axis=1)
-        failed = len(r.t) and r.t[-1] < 0.95 * (results[0][1].t[-1] if results else r.t[-1])
+        failed = bool(getattr(r, "failed", False))
         results.append((name, r, err_mm, failed))
         print(f"{name}: L2 RMSE {np.sqrt(np.mean(err_mm ** 2)):.2f} mm over {r.t[-1]:.1f} s")
 

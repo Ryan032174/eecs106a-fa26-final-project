@@ -52,7 +52,7 @@ def make_controller(name: str, gains_file: str, seed: int, pid_params: dict, rat
         if getattr(ctrl, "output", "velocity") != "velocity":
             raise ValueError(f"{policy_file} is a {ctrl.output}-interface policy; the node sends velocity commands")
         cfg = ctrl.benchmark_config
-        if name == "PPO" and abs(rate_hz / CONTROL_HZ - round(rate_hz / CONTROL_HZ)) > 1e-9:
+        if name in POLICY_NAMES and abs(rate_hz / CONTROL_HZ - round(rate_hz / CONTROL_HZ)) > 1e-9:
             raise ValueError(f"PPO decides at {CONTROL_HZ:.0f} Hz: use a loop rate that is a multiple "
                              f"(e.g. -p rate_hz:=100.0), not {rate_hz:.0f} Hz")
         log.info(f"{name}: {policy_file} (task {cfg['task']}/{cfg['cost']}, seed {cfg['seed']}"
@@ -102,6 +102,9 @@ def make_controller(name: str, gains_file: str, seed: int, pid_params: dict, rat
     if name not in makers:
         raise ValueError(f"unknown controller {name!r}")
 
+    if gains_file and not Path(gains_file).expanduser().is_file():
+        # a mistyped path (or an unset UR7E_BENCH_ROOT) must not quietly run untuned gains
+        raise ValueError(f"gains_file {gains_file} not found (is UR7E_BENCH_ROOT set?)")
     params = {}
     if gains_file and Path(gains_file).expanduser().is_file():
         tuned = json.loads(Path(gains_file).expanduser().read_text())

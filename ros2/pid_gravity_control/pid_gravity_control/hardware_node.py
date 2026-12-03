@@ -16,7 +16,7 @@ angles. Before streaming it does the small final move to the start with the
 scaled_joint_trajectory_controller action and switches controllers with `ros2 control switch_controllers`; on any
 exit it sends zeros and switches back.
 
-  ros2 run pid_gravity_control hardware_node --ros-args -p dry_run:=false -p speed:=0.25
+  ros2 run pid_gravity_control hardware_node --ros-args -p dry_run:=false -p rate_hz:=100.0 -p speed:=0.25 -p gains_file:=<repo>/results/tuned_gains_velocity_dr.json
   ros2 run pid_gravity_control hardware_node --ros-args -p controller:=PPO -p rate_hz:=100.0 \
       -p policy_file:=<repo>/hardware/ppo_tracking_figure8_position_seed0.npz -p speed:=0.25
 """
@@ -97,7 +97,7 @@ class HardwareNode(Node):
         }
         self.task = P("task", "figure8").value                     # figure8 | wrist (references.TASKS)
         self.speed = float(P("speed", 0.25).value)
-        self.rate_hz = float(P("rate_hz", 125.0).value)
+        self.rate_hz = float(P("rate_hz", 100.0).value)
         self.v_max = float(P("v_max", 1.0).value)
         self.a_max = float(P("a_max", 3.0).value)
         self.error_abort = float(P("error_abort", 0.15).value)
@@ -273,7 +273,9 @@ class HardwareNode(Node):
         path.parent.mkdir(parents=True, exist_ok=True)
         np.savez_compressed(path, **data, controller=ctrl.name, reference=ref.name, rate_hz=self.rate_hz,
                             q_offset=getattr(self, "q_offset", np.zeros(6)),
-                            interface="velocity (forward_velocity_controller)")
+                            interface="velocity (forward_velocity_controller)", speed=self.speed,
+                            a_max=self.a_max, v_max=self.v_max, gains_file=str(self.gains_file),
+                            policy_file=str(self.policy_file), tuning_seed=self.tuning_seed)
         log.info(f"Saved {path}")
         try:
             m = hardware_metrics(data, ref, ctrl.name, self.rate_hz)

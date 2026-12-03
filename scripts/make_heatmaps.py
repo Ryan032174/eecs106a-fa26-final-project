@@ -42,7 +42,7 @@ RAMP = ["#cde2fb", "#9ec5f4", "#6da7ec", "#3987e5", "#256abf", "#184f95", "#0d36
 FAIL_FILL, EMPTY_FILL = "#3a3936", mf.SURFACE
 
 ROWS = {
-    "velocity": ["MPC (feasible ref)", "NMPC", "PID+g (feasible ref)", "PID+ModelFF (feasible ref)",
+    "velocity": ["MPC (feasible ref)", "MPC at 50 Hz (feasible ref)", "NMPC", "PID+g (feasible ref)", "PID+ModelFF (feasible ref)",
                  "PID+ModelFF refined (feasible ref)", "VelPID+FF (feasible ref)", "PPO residual",
                  "PPO (tracking reward)", "PPO", "SAC (tracking reward)"],
     "torque": ["MPC (feasible ref)", "NMPC", "PID+FF (feasible ref)", "PID+g (feasible ref)",
@@ -80,7 +80,7 @@ def violations(path, extras, rates=None):
                         continue
                     ctrl = rename
                 if rates is not None and row.get("rate_hz"):
-                    rates.setdefault(ctrl, float(row["rate_hz"]))
+                    rates.setdefault(ctrl, set()).add(float(row["rate_hz"]))
                 if "speed_constraint_count" not in row:
                     continue
                 n = float(row["speed_constraint_count"] or 0) + float(row["acceleration_constraint_count"] or 0)
@@ -172,14 +172,21 @@ def results_heatmap(mode, out):
                 continue
             v = mf.median_or_fail(a)
             nv = viol.get(task, {}).get((scen, r, 1.0), 0.0)
-            mark = f"\n({nv:.0f} limit violation{'s' if round(nv) != 1 else ''}/run)" if nv >= 1 else ""
+            mark = f"\n({nv:.0f} violation{'s' if round(nv) != 1 else ''}/run)" if nv >= 1 else ""
             vrow.append(v); trow.append("FAIL" if not np.isfinite(v) else f"{v:.2f}{mark}")
         vals.append(vrow); texts.append(trow)
-    finite = [v for row in vals for v in row if np.isfinite(v)]
+    finite = [v for row in vals for v in row if np.isfinite(v)] or [0.1, 10.0]
     norm = LogNorm(vmin=min(finite), vmax=max(finite))
-    labels = [LABELS.get((mode, r), r) + (f"  ·  {rates[r]:g} Hz" if r in rates else "") for r in rows]
+    def rate_text(r):
+        if r == "PPO residual":
+            return "  ·  50 Hz on a 500 Hz base"        # the policy decides at 50 Hz on PID+ModelFF
+        hz = sorted(rates.get(r, ()))
+        if not hz or " Hz" in r:                       # the name already says it
+            return ""
+        return f"  ·  {hz[0]:g} Hz" if len(hz) == 1 else f"  ·  {hz[0]:g}-{hz[-1]:g} Hz"
+    labels = [LABELS.get((mode, r), r) + rate_text(r) for r in rows]
     return draw(vals, texts, labels, cols, norm,
-                f"{mode} interface, speed 1.0x: L2 position RMSE (mm), median over 3 seeds",
+                f"{mode} interface, speed 1.0x: L2 position RMSE (mm), median over 3 seeds; joint speed/acceleration limit violations per run in brackets",
                 "position RMSE, L2 (mm, log)", out / f"heatmap_results_{mode}.png")
 
 

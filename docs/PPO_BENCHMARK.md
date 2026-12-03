@@ -1,6 +1,6 @@
 # PPO benchmark protocol
 
-PPO supports circle, figure-eight and wrist tasks on the velocity interface.
+PPO supports circle, figure-eight and wrist tasks on the velocity interface (v1 50 Hz, v2 100 Hz) and, in simulation, the torque interface (t1/t2, 100 Hz).
 The circle setup below uses the shared benchmark cost plus large negative rewards
 for violating MPC's command constraints. Its original 90 observations, six
 residual actions and 50 Hz decision rate are preserved. Matching the scoring
@@ -255,7 +255,7 @@ interpret them together with the failure-rate CSV, never alone.
 
 | Aspect | PPO | Classical baselines |
 |---|---|---|
-| Decisions in matched experiment | 50 Hz | All retuned at 50 Hz; older PID results are 500 Hz |
+| Decisions in matched (circle) experiment | 50 Hz | All retuned at 50 Hz. The README's figure-8/wrist results are not rate-matched: PID+g 125, MPC 250, NMPC 100, VelPID+FF/PID+ModelFF 500 Hz (see the README's Decision rate row) |
 | Preview consumed | Ten future joint positions | MPC/NMPC also consume ten future joint velocities; PID uses current reference |
 | Action authority | Reference velocity +/-0.5 rad/s before speed clipping | PID/MPC/NMPC can request the full velocity range |
 | History | Previous action; current feedforward/state errors | PID integrator; MPC/NMPC disturbance estimates and warm starts |

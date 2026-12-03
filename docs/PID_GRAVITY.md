@@ -122,20 +122,20 @@ With $i_{limit} = \infty$, $\alpha = 1$ and $K_d = 0$, the law is identical to
 2 of 3 tuning seeds with the unmodeled +2 kg payload, and those seeds have a
 large $k_i/k_p$. An unbounded integrator can wind up while the servo cannot
 follow, then overshoot and ring. Bounding $|K_i\xi|$ limits how far it can wind
-up. Whether this removes the instability is still to be shown: run
+up. With the measured 1.5e-5 rad sensor noise both controllers complete every +2 kg run (README, "How the baseline can be sabotaged"); see also
 `test_pid_gravity_clamp_keeps_ood_payload_stable` and the evaluation in
 section 4, then the lab runs.
 
 **Decision rate.** Gains tuned at 500 Hz are not valid at a different loop rate,
-so `VelocityPIDGravity` defaults to `rate_hz = 125`, the node's rate on the
+so `VelocityPIDGravity` defaults to `rate_hz = 125` (the hardware node now runs every controller at 100 Hz) on the
 lab PC, and is tuned at that rate.
 
-**Results.** To be filled in from `evaluate_velocity.py` and from the lab runs.
+**Results** (sim, figure-8, 1.0x, raw reference; held-out plants, +2 kg in brackets; full tables in `results/figures/summary_velocity.md`). Lab runs: none yet.
 
 | controller | where | task / speed | payload | EE RMSE [mm] | EE peak [mm] | ori RMS [deg] |
 |---|---|---|---|---|---|---|
-| VelPID+FF | sim | | | | | |
-| PID+g | sim | | | | | |
+| VelPID+FF | sim | figure8 / 1.0x | held-out (+2 kg) | 0.72 (0.93) | 1.23 (2.21) | 0.04 (0.10) |
+| PID+g | sim | figure8 / 1.0x | held-out (+2 kg) | 0.39 (0.45) | 0.67 (1.31) | 0.03 (0.05) |
 | PID+g | lab UR7e | | | | | |
 
 ---
@@ -143,7 +143,7 @@ lab PC, and is tuned at that rate.
 ## 4. Tuning and evaluation (shared pipeline)
 
 `PID+g` is registered in `scripts/tune.py` (`SPACES["velocity"]` and `SPACES["torque"]`)
-and in `MAKERS` in `scripts/evaluate_velocity.py`. It uses the same budget (30 trials × 3 seeds × 6 DR plants),
+and in `MAKERS` in `scripts/evaluate_velocity.py`. It uses the same budget (tuned to convergence, 40-200 trials × 3 seeds × 6 DR plants),
 the same cost and the same held-out sets as every other controller:
 
 ```bash

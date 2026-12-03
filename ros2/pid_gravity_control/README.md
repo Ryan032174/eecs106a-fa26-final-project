@@ -27,21 +27,20 @@ ros2 run ur7e_utils enable_comms                          # terminal 1, leave ru
 # off as at tuck): bring the arm there first with the TA-approved staged move
 
 ros2 launch pid_gravity_control hardware.launch.py        # dry run: computes and logs, sends nothing
-ros2 launch pid_gravity_control hardware.launch.py dry_run:=false                  # figure8 at 0.25x
-ros2 launch pid_gravity_control hardware.launch.py dry_run:=false task:=wrist      # singularity task, only after figure8 is clean
+ros2 launch pid_gravity_control hardware.launch.py dry_run:=false   # untuned PID+g from ROS params: NOT a benchmark run; use docs/HARDWARE_KIT.md
 ```
 
-Use tuned gains once `PID+g` has been tuned at 125 Hz:
+Benchmark runs (100 Hz, tuned gains; full procedure in docs/HARDWARE_KIT.md):
 
 ```bash
-ros2 run pid_gravity_control hardware_node --ros-args -p dry_run:=false \
+ros2 run pid_gravity_control hardware_node --ros-args -p dry_run:=false -p rate_hz:=100.0 \
   -p gains_file:=$UR7E_BENCH_ROOT/results/tuned_gains_velocity_dr.json -p tuning_seed:=0
 ```
 
 What a live run does:
 1. Moves to `ref.q[0]` with `scaled_joint_trajectory_controller`.
 2. Switches to `forward_velocity_controller`.
-3. Streams commands at 125 Hz.
+3. Streams commands at rate_hz (100 Hz for every benchmark run).
 4. Holds the end point for 1 s.
 5. Sends zeros and switches back. The same stop sequence runs on Ctrl-C, on a tracking error over 0.15 rad, on joint states older than 100 ms, or when the loop keeps running late.
 

@@ -1,0 +1,27 @@
+{
+  "mode": "velocity",
+  "task": "figure8",
+  "cost": "position",
+  "cost_protocol": "stream-cost-v1",
+  "constraint_penalty_weight": 1000.0,
+  "gains_file": "tuned_gains_velocity_dr_matched50hz.json",
+  "gains_sha256": "85ee0cbc9d04bcea36d588d197b3a4b5d7397de76c16d7f175669e62c3c61e6f",
+  "ppo_seeds": [],
+  "residual_seeds": null,
+  "sac_seeds": [],
+  "sac_dir": "sac/models/frozen",
+  "sac_experimental": false,
+  "sac_checkpoints": {},
+  "heldout_seed": 9999,
+  "heldout_plants": 4,
+  "speeds": [
+    0.25,
+    0.5,
+    0.75,
+    1.0
+  ],
+  "sensor_noise_std": 1.5e-05,
+  "ood_payload_kg": 2.0,
+  "episodes": 60,
+  "failed_episodes": 0
+}

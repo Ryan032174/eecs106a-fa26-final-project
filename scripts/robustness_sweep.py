@@ -216,7 +216,7 @@ def plot(rows, out_png, out_md):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--speed", type=float, default=1.0)
-    ap.add_argument("--plants", type=int, default=2, help="first N held-out plants")
+    ap.add_argument("--plants", type=int, default=3, help="first N held-out plants")
     ap.add_argument("--workers", type=int, default=2)
     ap.add_argument("--ppo-dir", type=pathlib.Path, default=ROOT / "results/ppo_tracking_figure8")
     ap.add_argument("--sac-dir", type=pathlib.Path, default=ROOT / "sac/models/tracking")
