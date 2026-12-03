@@ -15,7 +15,8 @@
       "recorded_transitions": 1500000,
       "experimental": true,
       "source_directory": "ppo/models/ppo_pure_circle_1p5m_seed0",
-      "training_git_commit": "8119a1f3ee4a81c96d5bffe530084abb16ee3764"
+      "training_git_commit": "8119a1f3ee4a81c96d5bffe530084abb16ee3764",
+      "documentation": "ppo/circle_position_experimental/README.md"
     },
     {
       "directory": "ppo/figure8_position_shaped",
@@ -30,7 +31,8 @@
       "recorded_transitions": 1428000,
       "experimental": false,
       "source_directory": "ppo/models/frozen/figure8_position",
-      "training_git_commit": "7f8289760c55596dd5b54256e54eb729c6362316"
+      "training_git_commit": "7f8289760c55596dd5b54256e54eb729c6362316",
+      "documentation": "ppo/figure8_position_shaped/README.md"
     },
     {
       "directory": "ppo/figure8_position_tracking",
@@ -45,7 +47,8 @@
       "recorded_transitions": 1000000,
       "experimental": false,
       "source_directory": "ppo/models/tracking_figure8_position_1m_seed0",
-      "training_git_commit": "7f8289760c55596dd5b54256e54eb729c6362316"
+      "training_git_commit": "7f8289760c55596dd5b54256e54eb729c6362316",
+      "documentation": "ppo/figure8_position_tracking/README.md"
     },
     {
       "directory": "ppo/figure8_position_tracking_1mm_bonus",
@@ -60,7 +63,8 @@
       "recorded_transitions": 1000000,
       "experimental": false,
       "source_directory": "ppo/models/tracking_1mm_bonus_figure8_position_1m_seed0",
-      "training_git_commit": "fd75953e36e9d0a54acc3a907e5285879cfa53b8"
+      "training_git_commit": "fd75953e36e9d0a54acc3a907e5285879cfa53b8",
+      "documentation": "ppo/figure8_position_tracking_1mm_bonus/README.md"
     },
     {
       "directory": "ppo/wrist_pose_shaped",
@@ -75,7 +79,8 @@
       "recorded_transitions": 1000000,
       "experimental": false,
       "source_directory": "ppo/models/wrist_pose_shaped_1m_seed0",
-      "training_git_commit": "fd75953e36e9d0a54acc3a907e5285879cfa53b8"
+      "training_git_commit": "fd75953e36e9d0a54acc3a907e5285879cfa53b8",
+      "documentation": "ppo/wrist_pose_shaped/README.md"
     },
     {
       "directory": "ppo/wrist_pose_tracking",
@@ -90,7 +95,8 @@
       "recorded_transitions": 1000000,
       "experimental": false,
       "source_directory": "ppo/models/wrist_pose_tracking_1m_seed0",
-      "training_git_commit": "fd75953e36e9d0a54acc3a907e5285879cfa53b8"
+      "training_git_commit": "fd75953e36e9d0a54acc3a907e5285879cfa53b8",
+      "documentation": "ppo/wrist_pose_tracking/README.md"
     },
     {
       "directory": "sac/circle_position_experimental/circle_seed0",
@@ -105,7 +111,8 @@
       "recorded_transitions": 1000000,
       "experimental": true,
       "source_directory": "sac/models/circle_seed0",
-      "training_git_commit": "43a42ce71cd3289414454f42552414adb1bbf6a6"
+      "training_git_commit": "43a42ce71cd3289414454f42552414adb1bbf6a6",
+      "documentation": "sac/circle_position_experimental/circle_seed0/README.md"
     },
     {
       "directory": "sac/figure8_position_shaped/figure8_position_seed0",
@@ -120,7 +127,8 @@
       "recorded_transitions": 1000000,
       "experimental": false,
       "source_directory": "sac/models/reward_comparison_1m_seed0/shaped/figure8_position_seed0",
-      "training_git_commit": "fd75953e36e9d0a54acc3a907e5285879cfa53b8"
+      "training_git_commit": "fd75953e36e9d0a54acc3a907e5285879cfa53b8",
+      "documentation": "sac/figure8_position_shaped/figure8_position_seed0/README.md"
     },
     {
       "directory": "residual_ppo/figure8_position_shaped",
@@ -135,7 +143,8 @@
       "recorded_transitions": 300000,
       "experimental": false,
       "source_directory": "results/_tmp_residual_ppo_push/residual_ppo/models/figure8_position_shaped",
-      "training_git_commit": ""
+      "training_git_commit": "",
+      "documentation": "residual_ppo/figure8_position_shaped/README.md"
     }
   ],
   "files": {

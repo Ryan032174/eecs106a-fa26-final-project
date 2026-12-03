@@ -1,5 +1,7 @@
 # UR7e benchmark: learned vs model-based control
 
+[Published models and individual experiment setups](trained_models/README.md#experiment-documents)
+
 Shared simulation, references, controllers and metrics for the MECENG 206A project:
 a fair comparison of a learned controller against properly tuned model-based
 controllers for trajectory tracking on a UR7e, following Kunapuli et al.,
