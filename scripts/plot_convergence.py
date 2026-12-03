@@ -57,6 +57,9 @@ def plot(path: pathlib.Path) -> pathlib.Path | None:
 
 
 def main():
+    import argparse
+    argparse.ArgumentParser(description=__doc__.splitlines()[0],
+                            epilog="Takes no options; see the module docstring.").parse_args()
     made = [plot(p) for p in sorted((ROOT / "results").glob("tuned_gains*.json")) if ".partial" not in p.name]
     for m in made:
         if m:

@@ -128,12 +128,16 @@ def make_controller(name: str, gains_file: str, seed: int, pid_params: dict, rat
 
 def hardware_metrics(data: dict, ref, controller: str, rate_hz: float) -> dict:
     """The benchmark's own tracking_metrics, on the logged hardware run.
-    TCP poses come from the nominal model's forward kinematics of the measured q."""
+    TCP poses come from the nominal model's forward kinematics of the measured q.
+    Only samples up to ref.duration are scored (the simulation stops there; the node's
+    1 s hold at the end is logged but not scored)."""
     import mujoco
 
     from ur7e_bench.metrics import tracking_metrics
     from ur7e_bench.model import NOMINAL, build_model
 
+    keep = np.asarray(data["t"]) <= ref.duration + 1e-9
+    data = {k: (np.asarray(v)[keep] if np.ndim(v) and len(v) == len(keep) else v) for k, v in data.items()}
     m = build_model(NOMINAL)
     d = mujoco.MjData(m)
     sid = m.site("tcp").id

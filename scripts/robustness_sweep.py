@@ -139,7 +139,14 @@ def run_job(job):
                 ppo_episode_cost=ppo_episode_cost(r, weight), rate_hz=r.rate_hz)
 
 
-def plot(rows, out_png, out_md):
+def plot(rows, out_png, out_md, speed=1.0):
+    seen, uniq = set(), []
+    for r in rows:                     # identical repeated rows (an earlier double-counted residual) count once
+        key = (r["controller"], r["factor"], r["level"], r["seed"], r["plant_index"])
+        if key not in seen:
+            seen.add(key)
+            uniq.append(r)
+    rows = uniq
     spec = importlib.util.spec_from_file_location("make_figures", ROOT / "scripts/make_figures.py")
     mf = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mf)
@@ -190,10 +197,15 @@ def plot(rows, out_png, out_md):
             ax.set_xticklabels([f"{lv:g}" for lv in levels])
         ax.set_xlabel(label, fontsize=9, color=mf.INK2)
         ax.set_ylabel("position RMSE, L2 (mm, log)", fontsize=9, color=mf.INK2)
-    h, lab = axes.flat[0].get_legend_handles_labels()
+    h, lab = [], []
+    for ax in axes.flat:               # every panel: a --factors subset may leave the first one empty
+        for hh, ll in zip(*ax.get_legend_handles_labels()):
+            if ll not in lab:
+                h.append(hh)
+                lab.append(ll)
     fig.legend(h, lab, loc="upper center", bbox_to_anchor=(0.5, 0.955), ncol=min(4, len(lab)),
                frameon=False, fontsize=9)
-    fig.suptitle("Robustness sweep, figure-8 at 1x, velocity interface (no retuning / retraining; "
+    fig.suptitle(f"Robustness sweep, figure-8 at {speed:g}x, velocity interface (no retuning / retraining; "
                  "x at top = FAIL; dotted = nominal; dashed lines = RL)", y=0.995, fontsize=11, color=mf.INK)
     fig.tight_layout(rect=(0, 0, 1, 0.9))
     fig.savefig(out_png, dpi=200, facecolor=mf.SURFACE)
@@ -227,6 +239,10 @@ def main():
     ap.add_argument("--out", type=pathlib.Path, default=ROOT / "results/robustness/sweep_velocity_figure8.csv")
     ap.add_argument("--plot-only", action="store_true")
     args = ap.parse_args()
+    default_out = ROOT / "results/robustness/sweep_velocity_figure8.csv"
+    if args.speed != 1.0 and args.out.resolve() == default_out.resolve():
+        raise SystemExit("--speed other than 1.0: pass --out too (the CSV has no speed column, so rows at "
+                         "different speeds must not share a file)")
 
     tuned = json.loads((ROOT / "results/tuned_gains_velocity_dr.json").read_text())
     weight = tuned["constraint_penalty_weight"]
@@ -252,6 +268,7 @@ def main():
                 specs.append(("residual", "PPO residual", sd, str(res[0])))
     if args.controllers:
         specs = [s for s in specs if s[1] in args.controllers]
+    specs = list(dict.fromkeys(specs))   # the residual folder can be found twice
     print("controllers:", sorted({(s[1], s[2]) for s in specs}), flush=True)
 
     rng = np.random.default_rng(HELDOUT_SEED)
@@ -290,8 +307,9 @@ def main():
                         print(f"  {k}/{len(jobs)}", flush=True)
     with open(args.out, newline="") as f:
         rows = list(csv.DictReader(f))
-    fig_dir = ROOT / "results/figures"
-    plot(rows, fig_dir / "robustness_sweep.png", fig_dir / "robustness_sweep.md")
+    # Committed figures only from the committed CSV; any other --out keeps its figures next to it.
+    fig_dir = ROOT / "results/figures" if args.out.resolve() == default_out.resolve() else args.out.parent
+    plot(rows, fig_dir / "robustness_sweep.png", fig_dir / "robustness_sweep.md", speed=args.speed)
     print("saved", fig_dir / "robustness_sweep.png", "and", fig_dir / "robustness_sweep.md", flush=True)
 
 

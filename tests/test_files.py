@@ -58,6 +58,7 @@ FILES = {
     "scripts/record.py": ("Record controller rollouts as GIF/MP4", ["main", "render_rollout"]),
     "scripts/robustness_sweep.py": ("Evaluation-only robustness sweep", ["main", "run_job", "plant_for"]),
     "scripts/make_heatmaps.py": ("Heatmap summaries for slides", ["main", "results_heatmap", "robustness_heatmap"]),
+    "scripts/servo_limit_check.py": ("Plant-side check of the acceleration limit", ["main", "controllers"]),
     "scripts/make_rollout_figure.py": ("One rollout per controller, drawn", ["main", "plane_coords"]),
     "scripts/make_clips.py": ("Render the presentation", ["main"]),
     "scripts/export_policy.py": ("Export a trained PPO policy to a NumPy .npz", ["main", "actor_layers"]),

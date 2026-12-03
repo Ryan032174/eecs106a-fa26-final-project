@@ -19,7 +19,7 @@ The float32 observation order is:
 | 12:18 | measured q |
 | 18:24 | measured qd |
 | 24:84 | ten future q_ref - current q, flattened in time order |
-| 84:90 | previous clipped residual action |
+| 84:90 | previous clipped action (the residual action for PPO residual) |
 
 Preview times are +20, +40, ..., +200 ms. The actor receives no hidden plant
 parameters, TCP measurements, reference acceleration, future reference velocity
@@ -37,17 +37,19 @@ at 500 Hz and the policy at 50 Hz.
 
 Observation normalization uses VecNormalize's running statistics. Evaluation
 uses a frozen copy and the same float64 calculation followed by a float32 cast.
-Reward normalization is disabled, so it cannot alter the cost mapping or clip
-a failure penalty. PPO still uses its usual clipped policy surrogate and value
-regression; the benchmark cost supplies its reward.
+With `--reward exact`, reward normalization is disabled and gamma = 1, so the reward is exactly
+the benchmark cost below. The default `--reward shaped` and the `--reward tracking` used for the
+headline results instead normalize rewards (VecNormalize) with gamma 0.98 at 50 Hz (0.99 above);
+every mode selects checkpoints and is scored on the exact objective. PPO uses its usual clipped
+policy surrogate and value regression.
 
 ## Benchmark cost and MPC constraint penalties
 
 `metrics.stream_cost` is the single mathematical implementation:
 
 ```text
-c_k = ||p_k - p_ref,k||² + (L * theta_k)²
-      + 1e-9 * ||tau_k||² + 1e-6 * ||tau_k - tau_(k-1)||²
+c_k = ||p_k - p_ref,k||_2² + (L * theta_k)²
+      + 1e-9 * ||tau_k||_2² + 1e-6 * ||tau_k - tau_(k-1)||_2²      (all L2 norms)
 J = sum(c_k) / N
 ```
 
@@ -64,7 +66,7 @@ executes up to ten stream samples, including a shorter final interval:
 base_reward = -10000 * sum(interval stream costs) / N
 constraint_reward = -weight * violation_count * held_duration_s / 0.02
 reward = base_reward + constraint_reward
-gamma = 1
+gamma = 1                                   (--reward exact)
 sum(raw episode rewards) = -ppo_episode_cost
 ```
 
@@ -107,7 +109,7 @@ GAE lambda remains 0.95. Successful stream costs and rewards are not clipped.
 All benchmark controllers use the same checks at every stream sample:
 
 - Invalid or nonfinite commands, states or costs are failures.
-- Maximum absolute joint-reference error above 0.5 rad is a failure.
+- Maximum absolute joint-reference error (L-infinity over joints) above 0.5 rad is a failure.
 - Stream cost at or above 0.05 is a failure.
 
 The cost guard bounds accepted episodes and is recorded as part of
@@ -154,7 +156,7 @@ starts/ends at rest; speed 1.0 lasts 5 s. Reference generation checks joint
 velocity limits. Geometry and all parameters are recorded in the run manifest.
 
 Training samples fresh plants/speeds from `randomization.py`: speeds
-0.25/0.4/0.55/0.7/0.85/1.0, gripper mass 0.8-1.2 kg, extra payload 0-1.5 kg and
+0.25/0.4/0.55/0.7/0.85/1.0, gripper mass x0.8-1.2 of 1.07 kg (0.86-1.28 kg), extra payload 0-1.5 kg and
 per-joint viscous/Coulomb multipliers 0.5-1.5. Neither training nor validation
 uses the +2 kg out-of-distribution payload test.
 
@@ -196,7 +198,7 @@ stay in the repository, so Windows TensorBoard can read them directly.
 The circle million-step run uses:
 
 ```powershell
-wsl -d Ubuntu -- bash /mnt/c/Users/marco/CODE/eecs106a-fa26-final-project/scripts/train_ppo_wsl.sh --task circle --cost position --constraint-penalty 1000 --steps 1000000 --envs 8 --seed 0 --rollout-steps 1000 --batch-size 1000 --out-dir results/ppo_circle_1m
+wsl -d Ubuntu -- bash /mnt/c/<path-to>/eecs106a-fa26-final-project/scripts/train_ppo_wsl.sh --task circle --cost position --constraint-penalty 1000 --steps 1000000 --envs 8 --seed 0 --rollout-steps 1000 --batch-size 1000 --out-dir results/ppo_circle_1m
 .venv/Scripts/python.exe -B -m tensorboard.main --logdir results/ppo_circle_1m/tensorboard --host 127.0.0.1 --port 6007 --load_fast=false
 ```
 
@@ -220,15 +222,14 @@ uv pip install --python .venv/Scripts/python.exe -r requirements-ppo.txt
 
 # Retune all baselines at the matched rate and current failure protocol.
 .venv/Scripts/python.exe -B scripts/tune.py --mode velocity --task circle --dr 6 --trials 30 --seeds 3 --rate-hz 50 --constraint-penalty 1000
-.venv/Scripts/python.exe -B scripts/evaluate_velocity.py --task circle --rate-hz 50 --constraint-penalty 1000 --ppo-dir results/ppo_circle_comparison --ppo 0 1 2
+.venv/Scripts/python.exe -B scripts/evaluate_velocity.py --task circle --ppo-dir results/ppo_circle_comparison --ppo 0 1 2
 ```
 
 Changing task/cost requires separate training and matching baseline tuning.
-The baseline tuner/evaluator default to zero penalty for historical benchmark
-reproduction; pass the SAME explicit nonzero penalty as PPO for this comparison.
-With nonzero weight, classical gains are tuned on the same augmented objective.
-Gains/results use a `_cp1000` suffix. Evaluation rejects mismatched penalty
-weights or constraint protocols rather than silently comparing different costs.
+The tuner, PPO and SAC all default to the same penalty (1000, `constraints.DEFAULT_CONSTRAINT_PENALTY`),
+so classical gains are tuned on the same augmented objective. The evaluator reads the rate and
+penalty from the gains file (it has no `--rate-hz`/`--constraint-penalty` options) and rejects
+mismatched penalty weights or constraint protocols rather than silently comparing different costs.
 The loader checks task/cost/protocol metadata and hashes both policy and
 normalization files before loading them. Old reward checkpoints cannot be
 silently used in a current benchmark comparison.
@@ -249,9 +250,9 @@ Final evaluation uses the original four held-out plants, speeds
 position/orientation RMS and peak errors, failure reason, effort, smoothness,
 saturation, MPC constraint violations/penalties and median/p99 decision time.
 The original `episode_cost` and augmented `ppo_episode_cost` are separate columns.
-A summary CSV reports failure rates
-and means over completed episodes. Plot curves omit seeds with failed runs;
-interpret them together with the failure-rate CSV, never alone.
+Failures are in the metrics CSV (`failed`, `failure_reason`) and counted at the end of the run.
+A plot point is dropped and marked with an x when any seed or plant failed at that speed;
+read plots together with the FAIL markers in the tables, never alone.
 
 | Aspect | PPO | Classical baselines |
 |---|---|---|

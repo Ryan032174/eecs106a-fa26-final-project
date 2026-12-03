@@ -69,9 +69,9 @@ Enter the container and check the robot setup:
 
 ```bash
 distrobox enter ros2
-echo $EE106_UR_ROBOT_NAME: r2d2
-echo $EE106_UR_ROBOT_IP: 192.168.1.101
-echo $ROS_DISTRO: humble
+echo $EE106_UR_ROBOT_NAME   # expect: r2d2
+echo $EE106_UR_ROBOT_IP     # expect: 192.168.1.101
+echo $ROS_DISTRO           # expect: humble
 mkdir -p ~/lab_1123 && cd ~/lab_1123
 ```
 
@@ -151,7 +151,7 @@ Nobody touches the arm or the table during this step. In terminal 2:
 ros2 topic echo /joint_states > joint_states_still.txt
 ```
 
-Wait **20 seconds**, then press **Ctrl+C**. Ctrl+C lets the file finish writing; closing the window would not.
+Wait **at least 20 seconds** (the Nov 23 recording ran 62 s), then press **Ctrl+C**. Ctrl+C lets the file finish writing; closing the window would not.
 
 Check the file is not empty:
 

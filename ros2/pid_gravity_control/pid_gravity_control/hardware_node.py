@@ -2,7 +2,9 @@
 """ROS 2 node: run a ur7e_bench controller (default PID+g) on the lab UR7e.
 
 Same controller objects, references and metrics as the simulation benchmark
-(ur7e_bench), so a row on the arm is directly comparable with a row in sim.
+(ur7e_bench). A run on the arm is directly comparable with the same run in
+scripts/hw_rehearse.py (same node code, 100 Hz loop, safety layer), not with the
+simulation tables (those run each controller at its own tuned rate, without this layer).
 Plumbing follows Lab 7 (visual_servoing/main.py):
 
   /joint_states (reordered by name)  ->  controller.act(obs, ref)
@@ -14,7 +16,9 @@ first brought there with the TA-approved staged move, never in one large joint m
 Whole turns are subtracted from every joint reading, so controllers see simulator-identical
 angles. Before streaming it does the small final move to the start with the
 scaled_joint_trajectory_controller action and switches controllers with `ros2 control switch_controllers`; on any
-exit it sends zeros and switches back.
+exit it sends zeros and switches back. A watchdog thread sends zeros if the loop stops
+publishing for 3 periods while streaming (e.g. a solver or the process stalls); Ctrl-C during
+the move to the start cancels that trajectory goal.
 
   ros2 run pid_gravity_control hardware_node --ros-args -p dry_run:=false -p rate_hz:=100.0 -p speed:=0.25 -p gains_file:=<repo>/results/tuned_gains_velocity_dr.json
   ros2 run pid_gravity_control hardware_node --ros-args -p controller:=PPO -p rate_hz:=100.0 \
@@ -118,6 +122,11 @@ class HardwareNode(Node):
         self.traj_client = ActionClient(self, FollowJointTrajectory, f"/{DEFAULT_CONTROLLER}/follow_joint_trajectory")
         self.switched = False
         self.q_offset = np.zeros(6)
+        self._streaming = False          # watchdog armed while the velocity controller is active
+        self._last_pub = 0.0
+        self._watchdog_tripped = False
+        self._traj_handle = None
+        threading.Thread(target=self._watchdog, daemon=True).start()
 
     # ---------------------------------------------------------------- inputs
     def _joint_state_cb(self, msg: JointState) -> None:
@@ -146,11 +155,31 @@ class HardwareNode(Node):
 
     # --------------------------------------------------------------- outputs
     def publish(self, u) -> None:
+        u = np.asarray(u, dtype=float)
+        if u.shape != (6,) or not np.all(np.isfinite(u)):
+            raise AbortRun(f"refusing to publish a non-finite or malformed command: {u}")
+        if self._watchdog_tripped and np.any(u):
+            raise AbortRun("watchdog stopped the arm (control loop stalled)")
+        self._last_pub = time.perf_counter()
         if self.dry_run:
             return
         msg = Float64MultiArray()
         msg.data = [float(x) for x in u]
         self.cmd_pub.publish(msg)
+
+    def _watchdog(self) -> None:
+        """Send zeros if the streaming loop has not published for 3 periods (stalled solver,
+        GC pause, hung process): forward_velocity_controller keeps the last command otherwise."""
+        while True:
+            period = 1.0 / self.rate_hz
+            time.sleep(period / 2)
+            if (self._streaming and not self.dry_run and not self._watchdog_tripped
+                    and time.perf_counter() - self._last_pub > 3 * period):
+                self._watchdog_tripped = True
+                msg = Float64MultiArray()
+                msg.data = [0.0] * 6
+                self.cmd_pub.publish(msg)
+                self.get_logger().error("WATCHDOG: no command for 3 periods, sent zeros")
 
     def send_zero(self, repeats: int = 5) -> None:
         for _ in range(repeats):
@@ -178,9 +207,24 @@ class HardwareNode(Node):
         handle = self._wait(self.traj_client.send_goal_async(goal), 5.0)
         if not handle.accepted:
             raise RuntimeError("move-to-start trajectory rejected")
-        self._wait(handle.get_result_async(), T + 10.0)
+        self._traj_handle = handle
+        try:
+            self._wait(handle.get_result_async(), T + 10.0)
+        except BaseException:          # Ctrl-C or timeout: stop the move, don't just leave
+            self.cancel_move()
+            raise
+        self._traj_handle = None
         if np.max(np.abs(self.wait_for_joint_states() - q_goal)) > 0.02:
             raise RuntimeError("did not reach the start pose")
+
+    def cancel_move(self) -> None:
+        handle, self._traj_handle = self._traj_handle, None
+        if handle is not None:
+            try:
+                handle.cancel_goal_async()
+                self.get_logger().warn("move to the start cancelled")
+            except Exception as exc:  # noqa: BLE001
+                self.get_logger().error(f"could not cancel the move to the start: {exc}")
 
     @staticmethod
     def _wait(future, timeout: float):
@@ -203,6 +247,11 @@ class HardwareNode(Node):
                  f"peak |qdd_ref| {float(np.max(np.abs(ref.qdd))):.2f} rad/s^2")
         if peak > self.v_max:
             raise RuntimeError(f"reference needs {peak:.2f} rad/s > v_max {self.v_max}; lower speed")
+        peak_acc = float(np.max(np.abs(ref.qdd)))
+        if peak_acc > 0.5 * self.a_max:
+            log.warn(f"reference needs {peak_acc:.2f} rad/s^2, more than half of a_max {self.a_max}: the command "
+                     "rate limit will bind often and the run may abort on tracking error (rehearse first; "
+                     "HARDWARE_KIT uses a_max 6.0 for 0.4x)")
         return ref
 
     def run(self) -> None:
@@ -236,6 +285,8 @@ class HardwareNode(Node):
 
         period = 1.0 / self.rate_hz
         t0 = t_prev = next_tick = time.perf_counter()
+        self._last_pub = t0
+        self._streaming = True
         try:
             while rclpy.ok():
                 now = time.perf_counter()
@@ -258,6 +309,7 @@ class HardwareNode(Node):
         except AbortRun as exc:
             log.error(f"ABORT: {exc}")
         finally:
+            self._streaming = False
             self.send_zero()
             self.finish(session, ctrl, ref)
 
@@ -300,6 +352,8 @@ def main(args=None) -> None:
     except Exception as exc:  # noqa: BLE001
         node.get_logger().error(f"{type(exc).__name__}: {exc}")
     finally:
+        node.cancel_move()
+        node._streaming = False
         node.send_zero()
         if node.switched:
             switch_controllers(DEFAULT_CONTROLLER, node.streaming_controller, node.get_logger())

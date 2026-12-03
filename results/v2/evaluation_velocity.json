@@ -9,7 +9,7 @@
   "ppo_seeds": [],
   "residual_seeds": null,
   "sac_seeds": [],
-  "sac_dir": "/mnt/c/Users/2mihi/eecs106a-fa26-final-project/sac/models/frozen",
+  "sac_dir": "sac/models/frozen",
   "sac_experimental": false,
   "sac_checkpoints": {},
   "heldout_seed": 9999,

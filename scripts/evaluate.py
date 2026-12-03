@@ -53,6 +53,9 @@ def make_controllers(tuned):
 
 
 def main():
+    import argparse
+    argparse.ArgumentParser(description=__doc__.splitlines()[0],
+                            epilog="Takes no options; see the module docstring.").parse_args()
     tuned = json.loads((ROOT / "results" / "tuned_gains.json").read_text())["controllers"]
     ctrls = make_controllers(tuned)
     refs = {s: figure_eight(speed=s) for s in SPEEDS}

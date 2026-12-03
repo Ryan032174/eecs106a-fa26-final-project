@@ -46,14 +46,14 @@ ROWS = {
                  "PID+ModelFF refined (feasible ref)", "VelPID+FF (feasible ref)", "PPO residual",
                  "PPO (tracking reward)", "PPO", "SAC (tracking reward)"],
     "torque": ["MPC (feasible ref)", "NMPC", "PID+FF (feasible ref)", "PID+g (feasible ref)",
-               "CTC (feasible ref)", "PPO (PD-target actions)", "PPO (tracking reward)"],
+               "CTC (feasible ref)", "PPO on torques t2 (PD-target actions)", "PPO on torques t1 (tracking reward)"],
 }
 # row labels where the table name hides what a row is
 LABELS = {
     ("velocity", "PPO"): "PPO (shaped reward)",
     ("velocity", "PPO residual"): "PPO residual (on PID+ModelFF)",
-    ("torque", "PPO (tracking reward)"): "PPO, torque actions (t1)",
-    ("torque", "PPO (PD-target actions)"): "PPO, PD-target actions (t2)",
+    ("torque", "PPO on torques t1 (tracking reward)"): "PPO, torque actions (t1)",
+    ("torque", "PPO on torques t2 (PD-target actions)"): "PPO, PD-target actions (t2)",
 }
 TASKS = [("figure8", ""), ("wrist, pose cost", "_wrist_pose")]
 SWEEP_ROWS = ["MPC (feasible ref)", "NMPC", "PID+ModelFF refined (feasible ref)", "PID+ModelFF (feasible ref)",
@@ -147,8 +147,7 @@ def results_heatmap(mode, out):
     for task, sfx in TASKS:
         path = RESULTS / f"metrics_{mode}{sfx}.csv"
         if path.exists():
-            extras = [(RESULTS / f"metrics_{mode}{sfx}{x}.csv", c, n) for x, c, n in mf.EXTRA_PPO]
-            extras += [(RESULTS / t.format(mode=mode, sfx=sfx), c, n) for t, c, n in mf.EXTRA_FILES]
+            extras = mf.extra_files(mode, sfx)
             tables[task] = mf.load_metrics(path, extras)[0]
             viol[task] = violations(path, extras, rates)
     if not tables:
@@ -222,10 +221,13 @@ def robustness_heatmap(out):
     labels = [LABELS.get(("velocity", r), r) for r in rows]
     return draw(vals, texts, labels, [c for _, _, c in SWEEP_COLS], norm,
                 "Robustness sweep, figure-8 at 1.0x (no retuning or retraining): cell = L2 position RMSE (mm)",
-                "error / own nominal error (log; 1 = unchanged)", out / "heatmap_robustness.png", col_w=1.75)
+                "error / own nominal error (log; 1 = unchanged or better)", out / "heatmap_robustness.png", col_w=1.75)
 
 
 def main():
+    import argparse
+    argparse.ArgumentParser(description=__doc__.splitlines()[0],
+                            epilog="Takes no options; see the module docstring.").parse_args()
     import matplotlib
     matplotlib.use("Agg")
     out = RESULTS / "figures"

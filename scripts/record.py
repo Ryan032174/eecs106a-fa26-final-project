@@ -36,6 +36,27 @@ from ur7e_bench.metrics import tracking_metrics  # noqa: E402
 from ur7e_bench.references import TASKS  # noqa: E402
 
 
+def median_seed(name, mode, task, cost, speed):
+    """Tuning seed whose held-out RMSE (mean over plants, completed runs only) is the median at this speed."""
+    import csv
+    sfx = ("" if task == "figure8" else "_" + task) + ("" if cost == "position" else "_" + cost)
+    path = ROOT / "results" / f"metrics_{mode}{sfx}.csv"
+    per = {}
+    if name not in ("PPO", "PPO residual") and path.exists():
+        with open(path, newline="") as f:
+            for row in csv.DictReader(f):
+                if (row["controller"] == name and abs(float(row["speed"]) - speed) < 1e-9
+                        and row["scenario"].startswith("held-out")
+                        and str(row.get("failed")) not in ("True", "true", "1")):
+                    per.setdefault(int(row["tuning_seed"]), []).append(float(row["ee_rmse_mm"]))
+    if not per:
+        return 0
+    ranked = sorted(per, key=lambda s: np.mean(per[s]))
+    seed = ranked[len(ranked) // 2]
+    print(f"{name}: tuning seed {seed} (median held-out RMSE at {speed:g}x)")
+    return seed
+
+
 AXIS_LEN = 0.1   # m: drawn tool-axis length, equal to the pose cost's orientation lever
 AXIS_REF_RGBA = np.array([0.85, 0.85, 0.85, 1.0], dtype=np.float32)   # target tool axis: light grey
 AXIS_ACT_RGBA = np.array([0.93, 0.63, 0.0, 1.0], dtype=np.float32)    # actual tool axis: amber
@@ -148,7 +169,9 @@ def main():
     ap.add_argument("--cost", default="position", choices=("position", "pose"))
     ap.add_argument("--speed", type=float, default=1.0)
     ap.add_argument("--payload", type=float, default=0.0, help="unmodeled extra payload, kg")
-    ap.add_argument("--tuning-seed", type=int, default=0)
+    ap.add_argument("--tuning-seed", default="0",
+                    help="classical gains seed: 0, 1, 2 or 'median' (per controller, the seed with the median "
+                         "held-out RMSE at this speed, as make_rollout_figure.py; what make_clips.py uses)")
     ap.add_argument("--ppo-seed", type=int, default=0)
     ap.add_argument("--ppo-dir", type=pathlib.Path, default=None)
     ap.add_argument("--magnify", type=float, default=1.0)
@@ -173,7 +196,9 @@ def main():
 
     runs = []
     for name in args.controllers:
-        ctrl = make_controller(name, args.task, args.cost, args.tuning_seed, args.ppo_seed, args.mode,
+        seed = (median_seed(name, args.mode, args.task, args.cost, args.speed)
+                if args.tuning_seed == "median" else int(args.tuning_seed))
+        ctrl = make_controller(name, args.task, args.cost, seed, args.ppo_seed, args.mode,
                                args.ppo_dir)
         if getattr(ctrl, "output", args.mode) != args.mode:   # a policy runs only on the interface it was trained on
             raise SystemExit(f"{name} was trained on the {ctrl.output} interface; use --mode {ctrl.output}")

@@ -53,6 +53,19 @@ EXTRA_FILES = [("v2/metrics_{mode}{sfx}.csv", "PID+ModelFF (feasible ref)", "PID
                # matched-rate check: MPC re-tuned at PPO's 50 Hz (results/tuned_gains_velocity_dr_matched50hz.json)
                ("metrics_{mode}{sfx}_matched50hz.csv", "MPC (feasible ref)", "MPC at 50 Hz (feasible ref)")]
 
+# torque-interface PPO is t1 (pure torques) / t2 (PD-target): named so they are never read as the
+# velocity-interface PPO with the same reward
+TORQUE_NAMES = {"PPO (tracking reward)": "PPO on torques t1 (tracking reward)",
+                "PPO (PD-target actions)": "PPO on torques t2 (PD-target actions)"}
+
+
+def extra_files(mode, sfx):
+    """(file, controller in that file, name shown) for every later evaluation merged into a table."""
+    out = [(RESULTS / f"metrics_{mode}{sfx}{x}.csv", c, TORQUE_NAMES.get(n, n) if mode == "torque" else n)
+           for x, c, n in EXTRA_PPO]
+    return out + [(RESULTS / t.format(mode=mode, sfx=sfx), c, n) for t, c, n in EXTRA_FILES]
+
+
 # colours: validated categorical palette (dataviz reference instance), fixed order
 FAMILY = {"PID-type": "#2a78d6", "model-based": "#1baf7a", "RL": "#eb6834"}
 SERIES = ["#2a78d6", "#eb6834", "#1baf7a", "#eda100", "#e87ba4", "#008300", "#6250d6", "#e34948"]
@@ -67,7 +80,8 @@ COLOR = {"VelPID+FF": "#2a78d6", "PID+FF": "#2a78d6", "PID+g": "#eb6834", "PID+M
          "PID+ModelFF refined": "#eda100",
          "MPC at 50 Hz": "#1baf7a",
          # torque-only (no residual there) and velocity-only rows reuse colours free in their figures
-         "PPO (PD-target actions)": "#e87ba4", "SAC (tracking reward)": "#5b5b5b"}
+         "PPO (PD-target actions)": "#e87ba4", "SAC (tracking reward)": "#5b5b5b",
+         "PPO on torques t1 (tracking reward)": "#008300", "PPO on torques t2 (PD-target actions)": "#e87ba4"}
 
 
 def base_of(name: str) -> str:
@@ -338,10 +352,14 @@ def ppo_learning(tables_velocity, out):
         key = {"figure8": "figure8", "wrist": "wrist", "wrist, pose cost": "wrist, pose cost"}.get(task)
         if key in tables_velocity:
             data, order = tables_velocity[key]
-            best = [np.nanmean([median_or_fail(data.get((HELDOUT, c, s))) for s in
-                                sorted({k[2] for k in data if k[0] == HELDOUT})])
-                    for c in order if family(c) != "RL"]
-            best = [b for b in best if np.isfinite(b)]
+            speeds_h = sorted({k[2] for k in data if k[0] == HELDOUT})
+            best = []
+            for c in order:
+                if family(c) == "RL":
+                    continue
+                vals = [median_or_fail(data.get((HELDOUT, c, s))) for s in speeds_h]
+                if all(np.isfinite(v) for v in vals):    # a controller that FAILs at any speed is not "best"
+                    best.append(float(np.mean(vals)))
             if best:
                 ax.axhline(min(best), color=INK2, lw=1.2, ls="--")
                 ax.text(0.02, min(best) * 1.12, "best classical (held-out, mean over speeds)",
@@ -392,8 +410,7 @@ def main():
         for task, sfx in TASK_FILES:
             path = RESULTS / f"metrics_{mode}{sfx}.csv"
             if path.exists():
-                extras = [(RESULTS / f"metrics_{mode}{sfx}{x}.csv", c, n) for x, c, n in EXTRA_PPO]
-                extras += [(RESULTS / t.format(mode=mode, sfx=sfx), c, n) for t, c, n in EXTRA_FILES]
+                extras = extra_files(mode, sfx)
                 tables[task] = load_metrics(path, extras)
         if not tables:
             continue

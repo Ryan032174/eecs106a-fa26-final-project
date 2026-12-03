@@ -110,7 +110,7 @@ which is the torque-form PID + gravity with gains scaled by $\hat M\omega_v$.
 
 **Difference from `VelocityPIDFeedforward`: bounded windup.**
 
-* $|K_i\xi_j| \le i_{limit}$ per joint. This is tuned, in $[0.01, 1]$ rad/s.
+* $|K_i\xi_j| \le i_{limit}$ per joint. This is tuned, in $[0.003, 3]$ rad/s (log scale).
 * Integration is frozen on a joint whose command is saturated in the direction of its error.
 * The optional Lab 7 leak $\alpha$.
 * $K_d$ is Lab 7's derivative term, on the measured velocity.
@@ -118,8 +118,8 @@ which is the torque-form PID + gravity with gains scaled by $\hat M\omega_v$.
 With $i_{limit} = \infty$, $\alpha = 1$ and $K_d = 0$, the law is identical to
 `VelocityPIDFeedforward` (`test_pid_gravity_equals_velpid_ff_when_unclamped`).
 
-**Why the clamp.** The README reports that tuned VelPID+FF goes unstable on
-2 of 3 tuning seeds with the unmodeled +2 kg payload, and those seeds have a
+**Why the clamp.** Before the sensor noise was measured (README pitfalls table), tuned VelPID+FF
+went unstable on 2 of 3 tuning seeds with the unmodeled +2 kg payload, and those seeds have a
 large $k_i/k_p$. An unbounded integrator can wind up while the servo cannot
 follow, then overshoot and ring. Bounding $|K_i\xi|$ limits how far it can wind
 up. With the measured 1.5e-5 rad sensor noise both controllers complete every +2 kg run (README, "How the baseline can be sabotaged"); see also
@@ -143,7 +143,7 @@ lab PC, and is tuned at that rate.
 ## 4. Tuning and evaluation (shared pipeline)
 
 `PID+g` is registered in `scripts/tune.py` (`SPACES["velocity"]` and `SPACES["torque"]`)
-and in `MAKERS` in `scripts/evaluate_velocity.py`. It uses the same budget (tuned to convergence, 40-200 trials × 3 seeds × 6 DR plants),
+and in `ur7e_bench/controllers/factory.py` (`CLASSES`/`NAMES`), which every script uses. It uses the same budget (tuned to convergence, 40-200 trials × 3 seeds × 6 DR plants),
 the same cost and the same held-out sets as every other controller:
 
 ```bash
@@ -155,8 +155,8 @@ python scripts/evaluate_velocity.py --task wrist --cost pose
 
 `--only` merges into the existing gains files, so the other controllers' results are kept.
 
-Velocity search space: kp and ki use the same ranges as VelPID+FF ($[1,100]$ log, $[0,2000]$),
-plus kd $\in[0,3]$ and $i_{limit}\in[0.01,1]$ log. (kd was first $[0,0.5]$; tuning seed 2 hit
+Velocity search space (`_pidg_params` in `scripts/tune.py`): kp $\in[0.5,300]$ log, ki $\in[0.01,10^4]$ log,
+kd $\in[0,3]$ and $i_{limit}\in[0.003,3]$ log. (kd was first $[0,0.5]$; tuning seed 2 hit
 the 0.5 bound, so the range was widened, as the README asks.)
 
 The singularity stress test (11/20 meeting) is the existing `wrist` task: a 10 cm sweep
@@ -166,14 +166,14 @@ with wrist_2 near 0 (see `references.wrist_sweep`).
 
 ## 5. On the arm (`ros2/pid_gravity_control`)
 
-At every 8 ms tick (125 Hz):
+At every tick of the node's `rate_hz` (default 100 Hz, 10 ms; a controller tuned at 125 Hz is warned about):
 
 1. Read `/joint_states` and reorder it by name. Abort if it is older than 100 ms.
 2. Build `Obs(t, q, qd)` and call `controller.act(obs, ref)`, with `ref` from `references.TASKS[task](speed)`.
    A controller with a lower `rate_hz` is held between decisions, as in `UREnv.run`.
 3. Apply the shared safety layer, which is the same for every controller:
-   * Lab 7's 1 rad/s vector cap,
+   * Lab 7's 1 rad/s cap (the whole command is scaled so its L-infinity norm, max |qd_cmd|, is at most 1 rad/s),
    * a 3 rad/s² command rate limit,
-   * abort if $\max|e| > 0.15$ rad or a joint leaves its box.
+   * abort if $\max_j|e_j| > 0.15$ rad (L-infinity over joints) or a joint leaves its box.
 4. Publish, log, and when finished compute `metrics.tracking_metrics` on the measured run.
    TCP poses come from nominal forward kinematics of the measured $q$.

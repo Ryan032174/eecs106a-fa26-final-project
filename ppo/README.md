@@ -1,8 +1,8 @@
 # PPO trajectory tracking
 
 PPO training and visualization live in this folder. The trainer uses integration's
-unchanged shared environment, measured noise, 1.07 kg Hand-E, shaped/exact reward
-modes and exact-objective checkpoint selection. Shared implementation stays in
+unchanged shared environment, measured noise, 1.07 kg Hand-E, shaped/exact/tracking reward
+modes (`--reward tracking` for the headline results) and exact-objective checkpoint selection. Shared implementation stays in
 `ur7e_bench/`; the `scripts/` entry points remain compatibility wrappers.
 
 - `train.py`: PPO trainer, validation, and checkpoint saving.
@@ -19,7 +19,7 @@ Train from the repository root:
 View the selected successful circle model:
 
 ```powershell
-wsl -d Ubuntu -- bash /mnt/c/Users/marco/CODE/eecs106a-fa26-final-project/ppo/view_wsl.sh
+wsl -d Ubuntu -- bash /mnt/c/<path-to>/eecs106a-fa26-final-project/ppo/view_wsl.sh
 ```
 
 The viewer defaults to `ppo/models/ppo_pure_circle_1p5m_seed0`.

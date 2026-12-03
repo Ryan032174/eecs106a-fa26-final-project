@@ -147,7 +147,7 @@ Implementations: `ur7e_bench/metrics.py`, `ur7e_bench/constraints.py`,
 From PowerShell in the repository:
 
 ```powershell
-wsl -d Ubuntu -- bash /mnt/c/Users/marco/CODE/eecs106a-fa26-final-project/scripts/view_ppo_wsl.sh
+wsl -d Ubuntu -- bash /mnt/c/<path-to>/eecs106a-fa26-final-project/scripts/view_ppo_wsl.sh
 Start-Process http://localhost:8766
 ```
 
@@ -160,7 +160,7 @@ or `--speed 0.5` to change the evaluation. The server binds to loopback only.
 Close the server with Ctrl+C.
 
 The 1000000-step checkpoint completes this default episode without failure or
-constraint violations, with position RMS error 134.75 mm and peak error
+constraint violations, with position RMS error (L2) 134.75 mm and peak error
 169.66 mm. Its tracking remains weak. Exported rollout arrays and metrics are
 saved locally under `results/ppo_circle_1m/preview/`; the viewer is a replay,
 not a continuing training run.

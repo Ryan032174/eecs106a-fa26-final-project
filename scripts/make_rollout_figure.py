@@ -46,14 +46,15 @@ def pick_seed(name, args):
     if args.tuning_seed != "median":
         return int(args.tuning_seed)
     import csv
-    sfx = "_wrist_pose" if args.cost == "pose" else ""
+    sfx = ("" if args.task == "figure8" else "_" + args.task) + ("" if args.cost == "position" else "_" + args.cost)
     path = ROOT / "results" / f"metrics_velocity{sfx}.csv"
     per = {}
     if path.exists():
         with open(path, newline="") as f:
             for row in csv.DictReader(f):
                 if (row["controller"] == name and float(row["speed"]) == args.speed
-                        and row["scenario"].startswith("held-out")):
+                        and row["scenario"].startswith("held-out")
+                        and str(row.get("failed")) not in ("True", "true", "1")):
                     per.setdefault(int(row["tuning_seed"]), []).append(float(row["ee_rmse_mm"]))
     if not per:
         return 0

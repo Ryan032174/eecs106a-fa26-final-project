@@ -17,7 +17,8 @@ features at 50 Hz and command `qd_ref + 0.5 * action`. Training starts at rest a
 runs full references. Noise is the measured 1.5e-5 rad position / 1.5e-4 rad/s
 velocity noise, and the supplied Hand-E is scaled to 1.07 kg. The default
 `shaped` reward, reward normalization and observation normalization match PPO;
-`--reward exact` selects the existing exact reward. Both are selected and scored
+`--reward exact` selects the existing exact reward, `--reward tracking` the tracking reward used for the
+benchmark results (checkpoints in `sac/models/tracking` and `sac/models/tracking_wrist`). All are selected and scored
 using the exact shared `ppo_episode_cost`, including constraint penalty 1000.
 
 SAC defaults: replay capacity 300000, batch size 256, 5000 uniform warmup
@@ -36,7 +37,7 @@ These are initial SAC hyperparameters, not a claim of tuned benchmark results.
 The existing Linux runtime is supported:
 
 ```powershell
-wsl -d Ubuntu -- bash /mnt/c/Users/marco/CODE/eecs106a-fa26-final-project/sac/train_wsl.sh --task figure8 --cost position --steps 1000000
+wsl -d Ubuntu -- bash /mnt/c/<path-to>/eecs106a-fa26-final-project/sac/train_wsl.sh --task figure8 --cost position --steps 1000000
 ```
 
 Use `--task wrist --cost pose` for the wrist/pose task. `--check-only` runs the
@@ -53,8 +54,8 @@ Checkpoints are stored under `sac/models/frozen/<task>_<cost>_seed<seed>/`:
 
 Logs are under `sac/logs/`, including `tensorboard/`. Existing runs are protected
 unless `--overwrite` is explicit. Replay buffers are not saved, so checkpoint
-loading supports inference, not exact training continuation. No replacement
-benchmark training run was launched during integration.
+loading supports inference, not exact training continuation. The benchmark runs
+(tracking reward, Nov 30) were trained after integration with `sac/train.py --reward tracking`.
 
 ## Load and score
 
@@ -86,11 +87,11 @@ The benchmark loader rejects these models unless diagnostic use is explicit.
 Replaying one is still supported and labelled experimental:
 
 ```powershell
-wsl -d Ubuntu -- bash /mnt/c/Users/marco/CODE/eecs106a-fa26-final-project/sac/view_wsl.sh --models-dir sac/models --experimental
+wsl -d Ubuntu -- bash /mnt/c/<path-to>/eecs106a-fa26-final-project/sac/view_wsl.sh --models-dir sac/models --experimental
 ```
 
 The audit pins and scores step 400000 through `scripts/evaluate_velocity.py` with
-`--sac-experimental`; those results are kept out of the frozen tables. Fresh
-training on the shared protocol is required for a comparable SAC benchmark.
+`--sac-experimental`; those results are kept out of the frozen tables. The comparable
+SAC results in the README come from fresh tracking-reward runs on the shared protocol (Nov 30).
 
 SAC implementation reference: [Stable-Baselines3 SAC](https://stable-baselines3.readthedocs.io/en/master/modules/sac.html).

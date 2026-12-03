@@ -6,7 +6,9 @@ controller (fairness rule "same interface"):
 
 * Lab 7's speed cap: scale the whole command so max |qd_cmd| <= v_max (keeps direction),
 * per-joint command rate limit a_max,
-* abort on tracking error, joint box, or a loop that keeps running late.
+* abort on tracking error, joint box, or a loop that keeps running late,
+* abort on a non-finite joint reading or controller output (NaN compares False, so it would
+  otherwise pass every check above and reach the arm).
 """
 from __future__ import annotations
 
@@ -71,6 +73,8 @@ class HardwareSession:
         import time as _time
 
         q, qd = np.asarray(q, float), np.asarray(qd, float)
+        if q.shape != (6,) or qd.shape != (6,) or not (np.all(np.isfinite(q)) and np.all(np.isfinite(qd))):
+            raise AbortRun("non-finite or malformed joint state")
         q_ref = self.ref.at(t)[0]
         err = float(np.max(np.abs(q_ref - q)))
         if err > self.error_abort:
@@ -85,8 +89,11 @@ class HardwareSession:
         c = 0.0
         if self.k % self.every == 0:
             t0 = _time.perf_counter()
-            self.raw = np.asarray(self.ctrl.act(Obs(t, q, qd), self.ref), dtype=float)
+            raw = np.asarray(self.ctrl.act(Obs(t, q, qd), self.ref), dtype=float)
             c = _time.perf_counter() - t0
+            if raw.shape != (6,) or not np.all(np.isfinite(raw)):
+                raise AbortRun(f"controller returned a non-finite or malformed command: {raw}")
+            self.raw = raw
         self.k += 1
         u = self.limit(self.raw, min(dt, 2.5 * self.period))
         self.prev = u.copy()

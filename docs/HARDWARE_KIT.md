@@ -17,7 +17,7 @@ make up for the slider; don't touch the pendant beyond reading it.
 |---|---|---|
 | Task | `figure8` at 0.25x (peak 0.51 rad/s), then 0.4x (0.82 rad/s) if clean; 0.4x needs `-p a_max:=6.0` (the node's default 3 rad/s^2 command-rate limit makes every controller abort; lab sweep Nov 29), only with the TA's OK | under the node's 1 rad/s cap; inside the PPO training speeds (0.25-1.0x) |
 | Loop rate | `rate_hz:=100.0` for **every** controller | same interface for all (fairness); PPO decides at 50 Hz, so the loop must be a multiple of 50 |
-| Controllers | PID+g, MPC (feasible ref), PID+ModelFF (feasible ref; frozen gains in results/tuned_gains_velocity_dr.json, never the results/v2/ refined gains), PPO residual, PPO (tracking reward: rehearsal 1.98 mm, 0.69 deg tilt, passes the 0.15 rad joint guard; the shaped-reward PPO did not, 5.5 deg tilt, Nov 29) | Maria's baseline, best model-based, Mihir's, both RL variants |
+| Controllers | PID+g, MPC (feasible ref), PID+ModelFF (feasible ref; frozen gains in results/tuned_gains_velocity_dr.json, never the results/v2/ refined gains), PPO residual, PPO (tracking reward: rehearsal 1.98 mm L2 RMSE, 0.69 deg tilt, passes the 0.15 rad joint guard; the shaped-reward PPO did not, 5.5 deg tilt, Nov 29) | Maria's baseline, best model-based, Mihir's, both RL variants |
 | Repeats | 2 per controller per speed | shows run-to-run spread |
 
 ## Step 0: on the laptop, before the lab
@@ -57,6 +57,8 @@ that controller or lower its rate). Then build the node (see
 
 ```bash
 ros2 run ur7e_utils enable_comms     # terminal 1
+# terminal 2 (every terminal that runs the node):
+source ~/ros_workspaces/project/install/setup.bash && export UR7E_BENCH_ROOT=~/eecs106a-fa26-final-project
 ros2 run pid_gravity_control hardware_node --ros-args -p rate_hz:=100.0 -p speed:=0.25 \
   -p gains_file:=$UR7E_BENCH_ROOT/results/tuned_gains_velocity_dr.json
 ros2 run pid_gravity_control hardware_node --ros-args -p rate_hz:=100.0 -p speed:=0.25 \
@@ -67,9 +69,12 @@ Write down the speed-slider value.
 
 ## Visit 2: TA office hours, partner on the E-stop
 
-First, inside `distrobox enter ros2` (the container may be named `ros`): `bash ~/eecs106a-fa26-final-project/scripts/lab_preflight.sh`. Then, in EVERY terminal that runs the node: `source ~/ros_workspaces/project/install/setup.bash && export UR7E_BENCH_ROOT=~/eecs106a-fa26-final-project` (without it the gains file is not found and the node refuses to start)
-(pulls, rebuilds the node, checks the policy files, rehearses; moves nothing). If anything fails,
-dry runs only and post the output in the group.
+First, inside `distrobox enter ros2` (the container may be named `ros`), run
+`bash ~/eecs106a-fa26-final-project/scripts/lab_preflight.sh` (pulls integration, rebuilds the
+node, checks the policy files, rehearses; moves nothing). If anything fails, dry runs only and
+post the output in the group. Then, in EVERY terminal that runs the node:
+`source ~/ros_workspaces/project/install/setup.bash && export UR7E_BENCH_ROOT=~/eecs106a-fa26-final-project`
+(without it the gains file is not found and the node refuses to start).
 
 0. Start pose: the arm rests at the lab tuck pose, far from the figure-8 start (HOME_Q);
    the node refuses live runs unless the arm is within 0.3 rad of the start. Show the TA

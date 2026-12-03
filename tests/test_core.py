@@ -1015,3 +1015,61 @@ def test_model_feedforward_v2_anti_windup_and_observer_ff():
     assert not r.failed
     assert not r.constraint_speed.any() and not r.constraint_acceleration.any()
     assert tracking_metrics(r)["ee_rmse_mm"] < 0.5
+
+
+def test_servo_acc_limited_is_recorded_plant_side():
+    """The plant-side flag is set only when the servo's acceleration is actually clipped."""
+    env = UREnv(plant=NOMINAL, mode="velocity")
+    ref = figure_eight(speed=0.25)
+    r = env.run(Zero(), ref)
+    assert r.servo_acc_limited is not None and len(r.servo_acc_limited) == len(r.t)
+    assert not r.servo_acc_limited.any()          # holding still never needs 40 rad/s^2
+
+    class Kick(Controller):
+        name = "kick"
+
+        def act(self, obs, ref):
+            return np.full(6, 2.0)                 # 2 rad/s step: 50 * 2 = 100 rad/s^2 > 40
+    r = UREnv(plant=NOMINAL, mode="velocity").run(Kick(), ref)
+    assert r.servo_acc_limited[:20].any()
+
+
+def test_hardware_session_aborts_on_non_finite_values():
+    """NaN compares False, so without an explicit check it would pass every guard and reach the arm."""
+    import sys as _sys
+    _sys.path.insert(0, str(ROOT / "ros2/pid_gravity_control"))
+    from pid_gravity_control.session import AbortRun, HardwareSession
+
+    ref = figure_eight(speed=0.25)
+
+    class Const(Controller):
+        name = "const"
+        output = "velocity"
+        rate_hz = 100.0
+
+        def __init__(self, u):
+            self.u = u
+
+        def act(self, obs, ref):
+            return self.u
+
+    ok = HardwareSession(Const(np.zeros(6)), ref, rate_hz=100.0)
+    assert np.all(ok.step(0.0, ref.q[0], np.zeros(6), 0.01) == 0)
+    for u in (np.array([np.nan, 0, 0, 0, 0, 0]), np.array([np.inf, 0, 0, 0, 0, 0]), np.zeros(5)):
+        with pytest.raises(AbortRun):
+            HardwareSession(Const(u), ref, rate_hz=100.0).step(0.0, ref.q[0], np.zeros(6), 0.01)
+    bad_q = ref.q[0].copy()
+    bad_q[2] = np.nan
+    with pytest.raises(AbortRun):
+        HardwareSession(Const(np.zeros(6)), ref, rate_hz=100.0).step(0.0, bad_q, np.zeros(6), 0.01)
+
+
+def test_check_commit_blocks_env_files(tmp_path):
+    import importlib.util as _u
+    spec = _u.spec_from_file_location("check_commit", ROOT / "scripts/check_commit.py")
+    cc = _u.module_from_spec(spec)
+    spec.loader.exec_module(cc)
+    for name in (".env", "x.env", ".env.local"):
+        p = tmp_path / name
+        p.write_text("A=1\n")
+        assert cc.check([str(p)]), name

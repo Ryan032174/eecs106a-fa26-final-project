@@ -13,7 +13,7 @@
   ],
   "residual_seeds": null,
   "sac_seeds": [],
-  "sac_dir": "C:\\Users\\Admin\\Desktop\\eecs106a-fa26-final-project\\sac\\models\\frozen",
+  "sac_dir": "sac/models/frozen",
   "sac_experimental": false,
   "sac_checkpoints": {},
   "heldout_seed": 9999,

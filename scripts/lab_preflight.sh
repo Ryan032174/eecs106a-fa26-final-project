@@ -12,7 +12,9 @@ ok=(); bad=()
 check() { if [ "$1" = 0 ]; then ok+=("$2"); echo "  ok: $2"; else bad+=("$2"); echo "  FAILED: $2"; fi; }
 
 echo "== 1. update the repo ($REPO)"
-cd "$REPO" && git pull --ff-only; check $? "git pull"
+cd "$REPO" || exit 1
+[ "$(git branch --show-current)" = integration ]; check $? "on branch integration (git checkout integration)"
+git pull --ff-only origin integration; check $? "git pull"
 echo "  at: $(git log --oneline -1)"
 
 echo "== 2. rebuild the node ($WS)"
@@ -31,6 +33,8 @@ echo "== 4. rehearsal of the shortlist (figure-8, 0.25x, node code path)"
 python3 scripts/hw_rehearse.py --all --speed 0.25 | tee /tmp/rehearse_preflight.txt
 n_ok=$(grep -c " ok:" /tmp/rehearse_preflight.txt)
 [ "$n_ok" -ge 5 ]; check $? "rehearsal: $n_ok of 5 controllers ok"
+n_slow=$(grep -c "TOO SLOW" /tmp/rehearse_preflight.txt)
+[ "$n_slow" -eq 0 ]; check $? "rehearsal: $n_slow controllers TOO SLOW for the 10 ms loop"
 
 echo
 echo "== summary: ${#ok[@]} ok, ${#bad[@]} failed"

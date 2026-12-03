@@ -47,7 +47,8 @@ CLIPS = {
          "--magnify", "10", "--labels", "MPC", "RL torques"],
         "results/ppo_torque_t1_wrist_pose"),
 }
-COMMON = ["--width", "640", "--height", "600", "--still", "0.8"]
+# classical gains: the median tuning seed per controller (as the rollout figure), not seed 0
+COMMON = ["--width", "640", "--height", "600", "--still", "0.8", "--tuning-seed", "median"]
 
 
 def main(argv=None):

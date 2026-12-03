@@ -96,6 +96,10 @@ class Rollout:
     constraint_speed: np.ndarray | None = None
     constraint_acceleration: np.ndarray | None = None
     decision_stream_steps: np.ndarray | None = None
+    # Velocity interface, plant side: bool per stream step, True when the servo itself was at its
+    # acceleration limit on any joint. Controller-independent, unlike the constraint monitor above
+    # (which judges each command with an observer's estimate of the servo's state).
+    servo_acc_limited: np.ndarray | None = None
 
 
 class UREnv:
@@ -138,7 +142,9 @@ class UREnv:
         qd_cmd = np.clip(qd_cmd, -VELOCITY_CMD_LIMIT, VELOCITY_CMD_LIMIT)
         self._cmd_queue.append(qd_cmd)
         delayed = self._cmd_queue.pop(0) if len(self._cmd_queue) > self._servo_delay else np.zeros(6)
-        a = np.clip(self._servo_bw * (delayed - qd), -SERVO_ACC_LIMIT, SERVO_ACC_LIMIT)
+        a_raw = self._servo_bw * (delayed - qd)
+        self._servo_acc_limited = bool(np.any(np.abs(a_raw) > SERVO_ACC_LIMIT))
+        a = np.clip(a_raw, -SERVO_ACC_LIMIT, SERVO_ACC_LIMIT)
         self._nom_d.qpos[:] = q
         self._nom_d.qvel[:] = qd
         self._nom_d.qacc[:] = a
@@ -219,7 +225,9 @@ class UREnv:
         joint_ref = getattr(controller, "tracked_reference", None)
         n = int(round(ref.duration * STREAM_HZ))
         every = max(1, int(round(STREAM_HZ / controller.rate_hz)))
-        log = {k: [] for k in ("t", "q", "qd", "tau", "tcp", "q_ref", "tcp_ref", "sat", "tcp_R")}
+        if abs(STREAM_HZ / controller.rate_hz - every) > 1e-6:
+            raise ValueError(f"decision rate {controller.rate_hz} Hz does not divide the {STREAM_HZ} Hz stream")
+        log = {k: [] for k in ("t", "q", "qd", "tau", "tcp", "q_ref", "tcp_ref", "sat", "tcp_R", "acc_lim")}
         compute = []
         command = None
         previous_tau = None
@@ -260,6 +268,7 @@ class UREnv:
             log["tcp_ref"].append(ref.p[i])
             log["tcp_R"].append(self.data.site_xmat[self._tcp].reshape(3, 3).copy())
             log["sat"].append(sat)
+            log["acc_lim"].append(bool(getattr(self, "_servo_acc_limited", False)) if self.mode == "velocity" else False)
             cost = self.sample_cost(ref, tau_ctrl, previous_tau, ori_lever_m)
             previous_tau = tau_ctrl.copy()
             failure_reason = self.check_failure(ref, cost, tracking_guard, joint_ref)
@@ -279,4 +288,5 @@ class UREnv:
             constraint_speed=np.asarray(speed_violations, dtype=bool).reshape(-1, 6) if self.mode == "velocity" else None,
             constraint_acceleration=np.asarray(acceleration_violations, dtype=bool).reshape(-1, 6) if self.mode == "velocity" else None,
             decision_stream_steps=np.asarray(decision_steps, dtype=int),
+            servo_acc_limited=a["acc_lim"].astype(bool) if self.mode == "velocity" else None,
         )

@@ -41,3 +41,10 @@ ppo/models/**
 sac/logs/
 sac/models/**
 !sac/models/.gitkeep
+results/reproduced/
+
+# never committed (check_commit.py blocks them too)
+*.npz
+.env
+.env.*
+*.env

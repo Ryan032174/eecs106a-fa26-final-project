@@ -85,9 +85,21 @@ def main():
     ap.add_argument("--sac-dir", type=pathlib.Path, default=ROOT / "sac/models/frozen")
     ap.add_argument("--sac-experimental", action="store_true",
                     help="diagnostic scoring only: allow pre-integration tracking-v3 checkpoints")
-    ap.add_argument("--out-dir", type=pathlib.Path, default=ROOT / "results",
-                    help="output folder; default preserves the frozen benchmark filenames")
+    ap.add_argument("--out-dir", type=pathlib.Path, default=None,
+                    help="output folder (default results/, the frozen benchmark filenames; required with --gains)")
     args = ap.parse_args()
+    if args.gains and args.out_dir is None:
+        raise SystemExit("--gains: also pass --out-dir, so the frozen results/metrics_*.csv are not overwritten "
+                         "with this file's controllers only")
+    args.out_dir = args.out_dir or ROOT / "results"
+
+    def rel(p):
+        """Paths in the evaluation record, relative to the repo (no usernames in committed files)."""
+        p = pathlib.Path(p).resolve()
+        try:
+            return p.relative_to(ROOT).as_posix()
+        except ValueError:
+            return p.name
 
     if args.sac and args.mode != "velocity":
         raise SystemExit("--sac: SAC acts on the velocity interface")
@@ -169,13 +181,20 @@ def main():
                     vals = []
                     for i, plant in enumerate(plants):
                         env = UREnv(plant=plant, mode=args.mode, sensor_noise_std=SENSOR_NOISE, seed=i)
-                        r = env.run(make(name, run), refs[s], ori_lever_m=lever)
+                        ctrl = make(name, run)
+                        r = env.run(ctrl, refs[s], ori_lever_m=lever)
                         m = tracking_metrics(r)
                         vals.append((np.nan, np.nan) if r.failed else (m["ee_rmse_mm"], m["ori_rms_deg"]))
                         rows.append({"scenario": scen, "controller": name, "tuning_seed": run["seed"],
                                      "plant_index": i, "mode": r.mode, "rate_hz": r.rate_hz, "speed": s,
                                      "episode_cost": episode_cost(r, ori_lever_m=lever),
-                                     "ppo_episode_cost": ppo_episode_cost(r, weight, ori_lever_m=lever), **m})
+                                     "ppo_episode_cost": ppo_episode_cost(r, weight, ori_lever_m=lever), **m,
+                                     # plant side: % of stream steps with the servo at its acceleration limit
+                                     "servo_acc_limit_pct": (100.0 * float(np.mean(r.servo_acc_limited))
+                                                             if r.servo_acc_limited is not None and len(r.servo_acc_limited)
+                                                             else ""),
+                                     # MPC/NMPC: decisions where OSQP failed and the feedforward was sent
+                                     "solver_failures": getattr(ctrl, "fail_count", "")})
                     per_seed.append(np.mean(vals, axis=0))   # mean over plants; NaN if any episode failed
                 series[(scen, name, s)] = np.array(per_seed)   # (seeds, 2): [mm, deg]
             fmt = lambda a: "FAIL" if np.isnan(a).any() else f"{np.median(a):.2f}"  # noqa: E731
@@ -195,9 +214,10 @@ def main():
             failures[key] = failures.get(key, 0) + 1
     print("failed episodes (controller, reason): count =", failures or "none", flush=True)
     meta = dict(mode=args.mode, task=args.task, cost=args.cost, cost_protocol=COST_PROTOCOL,
-                constraint_penalty_weight=weight, gains_file=gains_path.name,
+                constraint_penalty_weight=weight, gains_file=gains_path.name, ppo_dir=rel(args.ppo_dir) if args.ppo else None,
+                residual_dir=rel(args.residual_dir) if args.residual and args.residual_dir else None,
                 gains_sha256=hashlib.sha256(gains_path.read_bytes()).hexdigest(), ppo_seeds=args.ppo, residual_seeds=args.residual,
-                sac_seeds=args.sac, sac_dir=str(args.sac_dir), sac_experimental=args.sac_experimental,
+                sac_seeds=args.sac, sac_dir=rel(args.sac_dir), sac_experimental=args.sac_experimental,
                 sac_checkpoints={str(sd): dict(timesteps=pol.checkpoint_info["timesteps"],
                                                policy_sha256=pol.checkpoint_info["policy_sha256"],
                                                training_git_commit=pol.benchmark_config.get("git_commit"),
@@ -260,7 +280,7 @@ def main():
                  color=INK2, x=0.01, ha="left")
     fig.tight_layout()
     fig.savefig(out / f"rmse_vs_speed_{args.mode}{sfx}.png", dpi=150, facecolor=SURFACE)
-    print(f"saved results/metrics_{args.mode}{sfx}.csv and results/rmse_vs_speed_{args.mode}{sfx}.png")
+    print(f"saved {out / f'metrics_{args.mode}{sfx}.csv'} and {out / f'rmse_vs_speed_{args.mode}{sfx}.png'}")
 
 
 if __name__ == "__main__":

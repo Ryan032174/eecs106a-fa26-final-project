@@ -42,7 +42,7 @@ What a live run does:
 2. Switches to `forward_velocity_controller`.
 3. Streams commands at rate_hz (100 Hz for every benchmark run).
 4. Holds the end point for 1 s.
-5. Sends zeros and switches back. The same stop sequence runs on Ctrl-C, on a tracking error over 0.15 rad, on joint states older than 100 ms, or when the loop keeps running late.
+5. Sends zeros and switches back. The same stop sequence runs on Ctrl-C, on a tracking error over 0.15 rad (L-infinity over joints), on joint states older than 100 ms, or when the loop keeps running late.
 
 Logs go to `~/ur7e_hw_logs/*.npz` (`t, q, qd, q_ref, qd_cmd, raw, compute_s`).
 At the end the node prints the benchmark's `tracking_metrics`.

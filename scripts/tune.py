@@ -259,10 +259,11 @@ def main():
         if unknown:
             ap.error(f"unknown controller(s) {sorted(unknown)} for mode {args.mode}: {sorted(spaces)}")
         spaces = {k: v for k, v in spaces.items() if k in args.only}
-    out = pathlib.Path(args.out or ("results/tuned_gains.json" if args.mode == "torque" and not args.dr
+    rate_tag = "" if args.rate_hz is None else f"_{args.rate_hz:g}hz"
+    out = pathlib.Path(args.out or ("results/tuned_gains.json" if args.mode == "torque" and not args.dr and not rate_tag
                                     else f"results/tuned_gains_{args.mode}{'_dr' if args.dr else ''}"
                                          f"{'' if args.task == 'figure8' else '_' + args.task}"
-                                         f"{'' if args.cost == 'position' else '_' + args.cost}.json"))
+                                         f"{'' if args.cost == 'position' else '_' + args.cost}{rate_tag}.json"))
     optuna.logging.set_verbosity(optuna.logging.WARNING)
     refs = {}
 
@@ -278,6 +279,7 @@ def main():
                "sensor_noise_std": SENSOR_NOISE, "objective": "ppo_episode_cost",
                "cost_protocol": COST_PROTOCOL, "constraint_protocol": CONSTRAINT_PROTOCOL,
                "constraint_penalty_weight": args.constraint_penalty,
+               "rate_hz_override": args.rate_hz, "modelff_v2": bool(args.modelff_v2),
                "failure_policy": {"joint_error_rad": UNSAFE_JOINT_ERR, "max_stream_cost": MAX_STREAM_COST},
                "controllers": {}}
     if not args.dr:
@@ -286,7 +288,7 @@ def main():
     # same settings resumes from it (long runs survive interruptions).
     partial = out.with_name(out.stem + ".partial.json")
     keys = ("task", "cost", "mode", "dr_conditions", "protocol", "sensor_noise_std", "cost_protocol",
-            "constraint_penalty_weight")
+            "constraint_penalty_weight", "rate_hz_override", "modelff_v2")
     if partial.exists():
         prev = json.loads(partial.read_text())
         if all(prev.get(k) == results[k] for k in keys):
@@ -396,8 +398,9 @@ def main():
     if args.only and out.exists():
         # Re-tuning a subset: keep the other controllers' results in the file.
         old = json.loads(out.read_text())
-        defaults = {"task": "figure8", "cost": "position"}
-        for k in ("task", "cost", "mode", "dr_conditions", "protocol", "cost_protocol", "constraint_penalty_weight"):
+        defaults = {"task": "figure8", "cost": "position", "rate_hz_override": None, "modelff_v2": False}
+        for k in ("task", "cost", "mode", "dr_conditions", "protocol", "cost_protocol", "constraint_penalty_weight",
+                  "rate_hz_override", "modelff_v2"):
             if old.get(k, defaults.get(k)) != results[k]:
                 raise SystemExit(f"{out} was made with {k}={old.get(k)}, not {results[k]}; use --out")
         old["controllers"].update(results["controllers"])

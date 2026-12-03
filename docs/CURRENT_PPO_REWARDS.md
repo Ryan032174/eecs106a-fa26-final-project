@@ -10,7 +10,7 @@ adapters. See [the SAC integration audit](../sac/reports/INTEGRATION_AUDIT.md).
 This report describes the completed circle tracking experiment in
 `ppo/models/ppo_pure_circle_1p5m_seed0`, using the `pure_ppo` command interface and
 `tracking-v3` reward. Training completed exactly 1,500,000 transitions. The policy
-selected by validation achieved 0.521 mm mean TCP RMSE across 16 held-out episodes.
+selected by validation achieved 0.521 mm mean TCP RMSE (L2) across 16 held-out episodes.
 These results describe one training seed in simulation.
 
 ## Policy and robot interface
@@ -250,7 +250,7 @@ their failure count must be considered alongside those errors.
 
 Reward implementation: [tracking_reward.py](../ur7e_bench/tracking_reward.py).
 Environment integration: [rl_env.py](../ur7e_bench/rl_env.py).
-Training and selection: [train_ppo.py](../ppo/train.py).
+Training and selection: [ppo/train.py](../ppo/train.py) (wrapper: `scripts/train_ppo.py`).
 
 Run artifacts are in `ppo/models/ppo_pure_circle_1p5m_seed0/`:
 
