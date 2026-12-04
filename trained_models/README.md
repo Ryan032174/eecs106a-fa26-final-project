@@ -57,6 +57,7 @@ Each published checkpoint has its own README beside its policy files. These docu
 | SAC | circle/position | tracking-v3 | 700,000 | complete | [Experiment setup](sac/circle_position_experimental/circle_seed0/README.md) |
 | SAC | figure8/position | shaped | 400,000 | complete | [Experiment setup](sac/figure8_position_shaped/figure8_position_seed0/README.md) |
 | Residual PPO | figure8/position | shaped | 200,000 | in_progress_snapshot | [Experiment setup](residual_ppo/figure8_position_shaped/README.md) |
+| Residual PPO | circle/position | shaped | 900,000 | complete | [Experiment setup](residual_ppo/circle_position_shaped/README.md) |
 
 ## Additional residual experiments observed December 3, 2026
 

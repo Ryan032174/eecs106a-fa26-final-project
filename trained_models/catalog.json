@@ -145,6 +145,22 @@
       "source_directory": "results/_tmp_residual_ppo_push/residual_ppo/models/figure8_position_shaped",
       "training_git_commit": "",
       "documentation": "residual_ppo/figure8_position_shaped/README.md"
+    },
+    {
+      "directory": "residual_ppo/circle_position_shaped",
+      "algorithm": "Residual PPO",
+      "task": "circle",
+      "cost": "position",
+      "seed": 0,
+      "reward": "shaped",
+      "status": "complete",
+      "selected_transitions": 900000,
+      "requested_transitions": 1000000,
+      "recorded_transitions": 1000000,
+      "experimental": false,
+      "source_directory": "residual_ppo/models/circle_position_shaped_seed0",
+      "training_git_commit": "",
+      "documentation": "residual_ppo/circle_position_shaped/README.md"
     }
   ],
   "files": {
@@ -291,6 +307,22 @@
     "residual_ppo/figure8_position_shaped/ppo_seed0_manifest.json": {
       "sha256": "e264a39321e8b271ee6779aeff746da4cace668873e3ca468c87212be7b9f191",
       "bytes": 22268
+    },
+    "residual_ppo/circle_position_shaped/ppo_seed0.zip": {
+      "bytes": 2208745,
+      "sha256": "981fc39a1df76f2123dc856c08674b262a43a63f3294c469d45bc9dfc57952ed"
+    },
+    "residual_ppo/circle_position_shaped/ppo_seed0_vecnorm.pkl": {
+      "bytes": 5647,
+      "sha256": "ba5e6c2746af1c3a3a87e944677972c8ba0190f560ef59c736115cfcaf793e57"
+    },
+    "residual_ppo/circle_position_shaped/ppo_seed0_checkpoint.json": {
+      "bytes": 39559,
+      "sha256": "61d226396753e6fd62990750dd42432aebc3268d72cdb6688dd9dd719ff80ffa"
+    },
+    "residual_ppo/circle_position_shaped/ppo_seed0_manifest.json": {
+      "bytes": 47427,
+      "sha256": "ab7eb9a3b13304684ef92068aa47193a62c212821f0524741e97c8c4bdd86ea3"
     }
   },
   "unavailable": [
