@@ -1,0 +1,121 @@
+controller,seed,plant_index,failed,failure_reason,servo_acc_limit_pct,monitor_violations,ee_rmse_mm,solver_failures
+MPC (feasible ref),0,0,False,,0.0,0,0.6809034554295232,0
+MPC (feasible ref),0,1,False,,0.0,0,0.6222420421145588,0
+MPC (feasible ref),0,2,False,,0.0,0,0.6214922513307878,0
+MPC (feasible ref),0,3,False,,0.0,0,0.6159718222496623,0
+MPC (feasible ref),1,0,False,,0.0,0,0.6838316363488394,0
+MPC (feasible ref),1,1,False,,0.0,0,0.6220755389367936,0
+MPC (feasible ref),1,2,False,,0.0,0,0.6203731355189891,0
+MPC (feasible ref),1,3,False,,0.0,0,0.6143175040472256,0
+MPC (feasible ref),2,0,False,,0.0,0,0.6773910432433072,0
+MPC (feasible ref),2,1,False,,0.0,0,0.6203936996551549,0
+MPC (feasible ref),2,2,False,,0.0,0,0.6185325630136614,0
+MPC (feasible ref),2,3,False,,0.0,0,0.614526270244603,0
+NMPC,0,0,False,,0.0,0,0.6379501586971336,0
+NMPC,0,1,False,,0.0,0,0.6241763287424291,0
+NMPC,0,2,False,,0.0,0,0.6111162441035709,0
+NMPC,0,3,False,,0.0,0,0.6168519214351462,0
+NMPC,1,0,False,,0.0,0,0.4513025087144255,0
+NMPC,1,1,False,,0.0,0,0.44346401072001035,0
+NMPC,1,2,False,,0.0,0,0.4352355250291713,0
+NMPC,1,3,False,,0.0,0,0.4394346280143312,0
+NMPC,2,0,False,,0.0,0,0.7482678254919437,0
+NMPC,2,1,False,,0.0,0,0.7439959761529525,0
+NMPC,2,2,False,,0.0,0,0.7244812085291692,0
+NMPC,2,3,False,,0.0,0,0.7430730341910938,0
+PID+g (feasible ref),0,0,False,,0.05,0,3.733910399545577,0
+PID+g (feasible ref),0,1,False,,0.05,0,3.6955553429339356,0
+PID+g (feasible ref),0,2,False,,0.0,0,3.1067156640463214,0
+PID+g (feasible ref),0,3,False,,0.1,0,3.6555652928567755,0
+PID+g (feasible ref),1,0,False,,0.0,0,3.5364618528725287,0
+PID+g (feasible ref),1,1,False,,0.0,0,3.2712462553440984,0
+PID+g (feasible ref),1,2,False,,0.0,0,2.882954759484832,0
+PID+g (feasible ref),1,3,False,,0.0,0,3.248739587003901,0
+PID+g (feasible ref),2,0,False,,0.15,0,4.044908548815236,0
+PID+g (feasible ref),2,1,False,,0.1,0,3.8949470002615953,0
+PID+g (feasible ref),2,2,False,,0.0,0,3.558778812497265,0
+PID+g (feasible ref),2,3,False,,0.15,0,3.9342752147725575,0
+PID+ModelFF (feasible ref),0,0,False,,1.7000000000000002,0,3.6268929185801855,0
+PID+ModelFF (feasible ref),0,1,False,,2.35,0,3.3070061414010636,0
+PID+ModelFF (feasible ref),0,2,False,,1.4000000000000001,0,2.800295903479496,0
+PID+ModelFF (feasible ref),0,3,False,,1.7000000000000002,0,3.2878663164183544,0
+PID+ModelFF (feasible ref),1,0,False,,0.15,0,3.0360571096152875,0
+PID+ModelFF (feasible ref),1,1,False,,0.8,0,2.7989978455530204,0
+PID+ModelFF (feasible ref),1,2,False,,0.2,0,2.2758778391828267,0
+PID+ModelFF (feasible ref),1,3,False,,0.25,0,2.7805947235858395,0
+PID+ModelFF (feasible ref),2,0,False,,0.4,0,3.0694581501213754,0
+PID+ModelFF (feasible ref),2,1,False,,1.15,0,2.858980727129798,0
+PID+ModelFF (feasible ref),2,2,False,,0.3,0,2.2905467735219123,0
+PID+ModelFF (feasible ref),2,3,False,,1.0,0,2.8671223349627453,0
+VelPID+FF (feasible ref),0,0,False,,2.4,0,4.66305488807347,0
+VelPID+FF (feasible ref),0,1,False,,3.55,0,4.50403107917646,0
+VelPID+FF (feasible ref),0,2,False,,1.2,0,3.9304761584495456,0
+VelPID+FF (feasible ref),0,3,False,,2.5,0,4.4948493962532865,0
+VelPID+FF (feasible ref),1,0,False,,0.35000000000000003,0,4.420218346632599,0
+VelPID+FF (feasible ref),1,1,False,,1.4500000000000002,0,4.002201098471157,0
+VelPID+FF (feasible ref),1,2,False,,0.0,0,3.5471223144826327,0
+VelPID+FF (feasible ref),1,3,False,,0.5,0,3.922265080579036,0
+VelPID+FF (feasible ref),2,0,False,,2.35,0,5.010189689695256,0
+VelPID+FF (feasible ref),2,1,False,,3.5000000000000004,0,4.7850073579881665,0
+VelPID+FF (feasible ref),2,2,False,,1.4000000000000001,0,4.276098804443811,0
+VelPID+FF (feasible ref),2,3,False,,2.4,0,4.742223514208192,0
+MPC,0,0,False,,0.0,0,15.586612068754008,0
+MPC,0,1,False,,0.0,0,15.513692574682638,0
+MPC,0,2,False,,0.0,0,14.998879495749211,0
+MPC,0,3,False,,0.0,0,15.534089157546147,0
+MPC,1,0,False,,0.0,0,15.58905318256811,0
+MPC,1,1,False,,0.0,0,15.515896368933479,0
+MPC,1,2,False,,0.0,0,14.999990326652657,0
+MPC,1,3,False,,0.0,0,15.535165802513744,0
+MPC,2,0,False,,0.0,0,15.75632957167063,0
+MPC,2,1,False,,0.0,0,15.69073534956714,0
+MPC,2,2,False,,0.0,0,15.175126766843054,0
+MPC,2,3,False,,0.0,0,15.710604042464018,0
+PPO (tracking reward),0,0,False,,0.0,96,32.43147664829858,0
+PPO (tracking reward),0,1,False,,0.0,97,12.62729557832268,0
+PPO (tracking reward),0,2,False,,0.0,96,18.258140384473737,0
+PPO (tracking reward),0,3,False,,0.0,97,12.27094172140749,0
+PPO (tracking reward),1,0,False,,0.0,95,12.95398801402395,0
+PPO (tracking reward),1,1,True,joint_tracking_error,0.0,47,9.157084840147531,0
+PPO (tracking reward),1,2,False,,0.0,95,11.340393921931037,0
+PPO (tracking reward),1,3,True,joint_tracking_error,0.0,47,8.879052280714653,0
+PPO (tracking reward),2,0,True,joint_tracking_error,0.0,44,11.814788201976203,0
+PPO (tracking reward),2,1,True,joint_tracking_error,0.0,39,10.854768027390735,0
+PPO (tracking reward),2,2,True,joint_tracking_error,0.0,43,11.635105101987675,0
+PPO (tracking reward),2,3,True,joint_tracking_error,0.0,39,10.339362833159388,0
+SAC (tracking reward),0,0,False,,1.0999999999999999,100,22.35411403606036,0
+SAC (tracking reward),0,1,False,,0.25,101,22.06615514443825,0
+SAC (tracking reward),0,2,False,,0.65,100,21.205285849752094,0
+SAC (tracking reward),0,3,False,,0.2,101,21.82321048841062,0
+SAC (tracking reward),1,0,False,,0.15,104,14.188020202233547,0
+SAC (tracking reward),1,1,False,,0.05,104,14.357379156823868,0
+SAC (tracking reward),1,2,False,,0.05,105,13.83681541865168,0
+SAC (tracking reward),1,3,False,,0.05,104,14.309574779110719,0
+SAC (tracking reward),2,0,False,,0.3,107,10.873930977947026,0
+SAC (tracking reward),2,1,False,,0.44999999999999996,110,11.599930587529169,0
+SAC (tracking reward),2,2,False,,0.3,107,11.233799806893163,0
+SAC (tracking reward),2,3,False,,0.5499999999999999,109,11.676054089351268,0
+PPO residual,0,0,False,,1.6,0,3.46253059645171,0
+PPO residual,0,1,False,,1.55,0,3.1794578772515876,0
+PPO residual,0,2,False,,1.5,0,2.6620860176824204,0
+PPO residual,0,3,False,,1.8499999999999999,0,3.1637543718650933,0
+PPO residual,0,0,False,,1.6,0,3.46253059645171,0
+PPO residual,0,1,False,,1.55,0,3.1794578772515876,0
+PPO residual,0,2,False,,1.5,0,2.6620860176824204,0
+PPO residual,0,3,False,,1.8499999999999999,0,3.1637543718650933,0
+PPO residual,1,0,False,,0.2,0,2.9460418363200165,0
+PPO residual,1,1,False,,0.8500000000000001,0,2.6921814852789754,0
+PPO residual,1,2,False,,0.2,0,2.182813629887799,0
+PPO residual,1,3,False,,0.25,0,2.6777669998934592,0
+PPO residual,1,0,False,,0.2,0,2.9460418363200165,0
+PPO residual,1,1,False,,0.8500000000000001,0,2.6921814852789754,0
+PPO residual,1,2,False,,0.2,0,2.182813629887799,0
+PPO residual,1,3,False,,0.25,0,2.6777669998934592,0
+PPO residual,2,0,False,,0.5499999999999999,0,2.94979293187044,0
+PPO residual,2,1,False,,1.3,0,2.7433785023371033,0
+PPO residual,2,2,False,,0.4,0,2.1802477485358263,0
+PPO residual,2,3,False,,1.0999999999999999,0,2.7484561599725605,0
+PPO residual,2,0,False,,0.5499999999999999,0,2.94979293187044,0
+PPO residual,2,1,False,,1.3,0,2.7433785023371033,0
+PPO residual,2,2,False,,0.4,0,2.1802477485358263,0
+PPO residual,2,3,False,,1.0999999999999999,0,2.7484561599725605,0

@@ -13,8 +13,8 @@
 | PID+g | 0.19 | 0.32 | 0.42 | 0.50 |
 | PID+g (feasible ref) | 0.21 | 0.33 | 0.43 | 0.56 |
 | MPC (feasible ref) | 0.13 | 0.16 | 0.18 | 0.22 |
-| PPO (tracking reward) | 1.31 | 1.28 | 1.84 | 2.57 |
-| PPO (PD-target actions) | 0.93 | 0.94 | 0.97 | 1.23 |
+| PPO on torques t1 (tracking reward) | 1.31 | 1.28 | 1.84 | 2.57 |
+| PPO on torques t2 (PD-target actions) | 0.93 | 0.94 | 0.97 | 1.23 |
 
 ## figure8: unmodeled +2 kg payload (out of distribution)
 
@@ -29,8 +29,8 @@
 | PID+g | 0.37 | 0.52 | 0.60 | 0.72 |
 | PID+g (feasible ref) | 0.43 | 0.57 | 0.66 | 0.80 |
 | MPC (feasible ref) | 0.21 | 0.27 | 0.33 | 0.42 |
-| PPO (tracking reward) | 1.36 | 1.50 | 2.06 | 3.03 |
-| PPO (PD-target actions) | 1.20 | 1.19 | 1.66 | 2.16 |
+| PPO on torques t1 (tracking reward) | 1.36 | 1.50 | 2.06 | 3.03 |
+| PPO on torques t2 (PD-target actions) | 1.20 | 1.19 | 1.66 | 2.16 |
 
 ## wrist: held-out randomized plants
 
@@ -73,8 +73,8 @@
 | PID+g | FAIL | FAIL | FAIL | FAIL |
 | PID+g (feasible ref) | 0.21 | 0.29 | 0.40 | 0.70 |
 | MPC (feasible ref) | 0.10 | 0.15 | 0.28 | 0.62 |
-| PPO (tracking reward) | 2.16 | 3.86 | FAIL | FAIL |
-| PPO (PD-target actions) | 2.10 | 3.04 | FAIL | FAIL |
+| PPO on torques t1 (tracking reward) | 2.16 | 3.86 | FAIL | FAIL |
+| PPO on torques t2 (PD-target actions) | 2.10 | 3.04 | FAIL | FAIL |
 
 ## wrist, pose cost: unmodeled +2 kg payload (out of distribution)
 
@@ -89,5 +89,5 @@
 | PID+g | FAIL | FAIL | FAIL | FAIL |
 | PID+g (feasible ref) | 0.46 | 0.59 | 0.71 | 0.96 |
 | MPC (feasible ref) | 0.18 | 0.24 | 0.36 | 0.66 |
-| PPO (tracking reward) | 3.31 | 5.50 | FAIL | FAIL |
-| PPO (PD-target actions) | 3.28 | 4.34 | FAIL | FAIL |
+| PPO on torques t1 (tracking reward) | 3.31 | 5.50 | FAIL | FAIL |
+| PPO on torques t2 (PD-target actions) | 3.28 | 4.34 | FAIL | FAIL |
