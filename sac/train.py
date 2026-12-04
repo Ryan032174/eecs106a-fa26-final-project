@@ -16,8 +16,10 @@ from ppo import train as shared
 BENCHMARK_PROFILE = "integration-shared-v1"
 
 
-def parse_args(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__)
+def build_parser(*, description=__doc__, tasks=("circle", "figure8", "wrist"),
+                 rewards=("shaped", "exact", "tracking", "tracking_shared_cost")):
+    """Expose the common SAC options to runners that share the optimizer protocol."""
+    parser = argparse.ArgumentParser(description=description)
     parser.add_argument("--steps", type=int, default=1_500_000)
     parser.add_argument("--envs", type=int, default=None)
     parser.add_argument("--sac-profile", choices=("standard", "batched", "fast"), default="standard",
@@ -28,9 +30,9 @@ def parse_args(argv=None):
     parser.add_argument("--torch-threads", type=int, default=1)
     parser.add_argument("--vec-env", choices=("auto", "dummy", "subproc"), default="auto")
     parser.add_argument("--seed", type=int, default=0)
-    parser.add_argument("--task", choices=("circle", "figure8", "wrist"), default="figure8")
+    parser.add_argument("--task", choices=tasks, default="figure8")
     parser.add_argument("--cost", choices=("position", "pose"), default="position")
-    parser.add_argument("--reward", choices=("shaped", "exact", "tracking", "tracking_shared_cost"), default="shaped")
+    parser.add_argument("--reward", choices=rewards, default="shaped")
     parser.add_argument("--models-dir", type=Path, default=None)
     parser.add_argument("--logs-dir", type=Path, default=None)
     parser.add_argument("--buffer-size", type=int, default=300_000)
@@ -44,6 +46,11 @@ def parse_args(argv=None):
     parser.add_argument("--validation-conditions", type=int, default=6)
     parser.add_argument("--overwrite", action="store_true")
     parser.add_argument("--check-only", action="store_true")
+    return parser
+
+
+def parse_args(argv=None, *, parser=None):
+    parser = build_parser() if parser is None else parser
     args = parser.parse_args(argv)
     if args.envs is None:
         args.envs = 4 if args.sac_profile == "standard" else 1

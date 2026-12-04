@@ -45,12 +45,12 @@ Selected step and training budget differ: current-interface checkpoints were sel
 
 ## Published SAC models: performance and training audit
 
-Both published pairs were fetched/verified on `origin/RL-models` and evaluated above. Each completed 1M training transitions on CPU with one environment and one PyTorch thread. The following TCP RMSE values are measured with the pinned integration harness, averaged across four held-out plants; OOD is one +2 kg plant.
+Both published pairs were fetched/verified on `origin/RL-models` and evaluated above. Each completed 1M training transitions. Execution settings below come from its saved configuration (figure8 used one environment; the older circle run used four). The following TCP RMSE values are measured with the pinned integration harness, averaged across four held-out plants; OOD is one +2 kg plant.
 
-| Model | Selected step | Training + validation wall time | 0.25x [mm] | 0.5x [mm] | 0.75x [mm] | 1x [mm] | OOD 1x [mm] | Failures | Accel violations / 20 episodes |
-|---|---|---|---|---|---|---|---|---|---|
-| circle / tracking-v3 | 700,000 | 4h 42m 48s | 2.505 | 2.245 | 2.153 | 2.942 | 2.989 | 0/20 | 95 |
-| figure8 / shaped | 400,000 | 5h 21m 13s | 66.238 | 51.501 | 60.259 | 47.547 | 50.331 | 0/20 | 54 |
+| Model | Selected step | Device / envs / Torch threads | Training + validation wall time | 0.25x [mm] | 0.5x [mm] | 0.75x [mm] | 1x [mm] | OOD 1x [mm] | Failures | Accel violations / 20 episodes |
+|---|---|---|---|---|---|---|---|---|---|---|
+| circle / tracking-v3 | 700,000 | cpu / 4 / 1 | 4h 42m 48s | 2.505 | 2.245 | 2.153 | 2.942 | 2.989 | 0/20 | 95 |
+| figure8 / shaped | 400,000 | cpu / 1 / 1 | 5h 21m 13s | 66.238 | 51.501 | 60.259 | 47.547 | 50.331 | 0/20 | 54 |
 
 Figure8's 400k checkpoint was selected after about 2h 22m; the full run took about 5h 21m (5h 20m training plus 57 s validation). Its saved validation bank has 0/6 failures at 400k, 57.409 mm TCP RMSE, and shared objective 366.636. At 1M, 1/6 validation episodes failed; the logged 49.059 mm error includes an incomplete prefix and is not a successful full-episode score. Validation-bank values and held-out benchmark values measure different conditions.
 
@@ -274,6 +274,7 @@ Integration already contains [velocity tables](https://github.com/Ryan032174/eec
 | Priority | Experiment / deliverable | What is missing |
 |---|---|---|
 | 1 | Multiple training seeds | Recover archived multi-seed pairs where available; train missing seeds and evaluate at least 0, 1, 2 for each reward/task. Report seed uncertainty. Four plants are not four training seeds. |
+| 1 | Residual SAC full training/evaluation | Runner, checkpoint loader, paired evaluation and source-pinned plan are in residual_sac/. Run benchmark-shaped and tracking variants on figure8/position and wrist/pose for full budgets; correctness smoke checks are not trained performance results. |
 | 1 | SAC reward/task matrix | Score/publish integration's frozen tracking SAC pairs if recoverable; train/evaluate matched-budget shaped and tracking SAC on wrist/pose and current-interface circle. |
 | 1 | Matched pure PPO/SAC circle runs | Current circle pure-policy assets are legacy tracking-v3 diagnostics; train current-interface policies before making a circle algorithm ranking. |
 | 1 | Publish completed residual pairs | The four completed local 1M residual runs are measured here but not in the published catalog. Publish selected policy + matching VecNormalize + metadata; replace the old 200k figure8 snapshot. |

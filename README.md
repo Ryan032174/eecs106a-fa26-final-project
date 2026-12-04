@@ -32,6 +32,8 @@ scores are in the [integration audit](sac/reports/INTEGRATION_AUDIT.md).
 For residual PPO with both benchmark-shaped and millimetre tracking rewards,
 see [the separate residual PPO runner](residual_ppo/README.md), including prepared
 figure-eight/position and near-singular wrist/pose runs.
+For the same residual action path and rewards with SAC, see
+[residual SAC training and paired benchmarking](residual_sac/README.md).
 Training writes live TensorBoard events to `out-dir/tensorboard`; see the
 [PPO protocol](docs/PPO_BENCHMARK.md#live-tensorboard-and-the-wsl-runtime) for the
 dashboard command and the WSL runner for hosts that block native Windows DLLs.

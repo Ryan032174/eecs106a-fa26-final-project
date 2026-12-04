@@ -46,3 +46,9 @@ ppo/models/**
 sac/logs/
 sac/models/**
 !sac/models/.gitkeep
+
+# Residual SAC sources and curated reports stay versioned; runs stay local.
+residual_sac/models/**
+!residual_sac/models/.gitkeep
+residual_sac/logs/
+residual_sac/run_plan.json

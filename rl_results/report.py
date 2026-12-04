@@ -29,16 +29,18 @@ def sac_details(cases, summary):
         scores = {(s["scenario"], s["speed"]): s for s in summary if s["case_id"] == case["id"]}
         violations = sum(s["acceleration_violations"] for s in scores.values())
         rows.append([f"{case['task']} / {case['config'].get('reward_mode', case['config'].get('reward_profile'))}",
-                     f"{case['selected_transitions']:,}", runtime,
+                     f"{case['selected_transitions']:,}",
+                     f"{case['config']['device']} / {case['config']['envs']} / {case['config']['torch_threads']}", runtime,
                      *(fmt(scores[("heldout", speed)]["ee_rmse_mm"]) for speed in (0.25, 0.5, 0.75, 1.0)),
                      fmt(scores[("payload_2kg", 1.0)]["ee_rmse_mm"]),
                      f"{sum(s['failures'] for s in scores.values())}/20", str(violations)])
     return ["## Published SAC models: performance and training audit", "",
             "Both published pairs were fetched/verified on `origin/RL-models` and evaluated above. "
-            "Each completed 1M training transitions on CPU with one environment and one PyTorch thread. "
+            "Each completed 1M training transitions. Execution settings below come from its saved configuration "
+            "(figure8 used one environment; the older circle run used four). "
             "The following TCP RMSE values are measured with the pinned integration harness, "
             "averaged across four held-out plants; OOD is one +2 kg plant.", "",
-            table(["Model", "Selected step", "Training + validation wall time", "0.25x [mm]", "0.5x [mm]",
+            table(["Model", "Selected step", "Device / envs / Torch threads", "Training + validation wall time", "0.25x [mm]", "0.5x [mm]",
                    "0.75x [mm]", "1x [mm]", "OOD 1x [mm]", "Failures", "Accel violations / 20 episodes"], rows), "",
             "Figure8's 400k checkpoint was selected after about 2h 22m; the full run took about 5h 21m "
             "(5h 20m training plus 57 s validation). Its saved validation bank has 0/6 failures at 400k, "
@@ -66,7 +68,8 @@ def plots(out, inventory, summary, demo):
     from .view import load_demo
     plt.rcParams.update({"font.size": 9, "axes.spines.top": False, "axes.spines.right": False,
                          "figure.facecolor": "white", "savefig.dpi": 170})
-    colors = {"PPO": "#397bcc", "SAC": "#d77b23", "Residual PPO": "#149d71", "Classical": "#555566"}
+    colors = {"PPO": "#397bcc", "SAC": "#d77b23", "Residual PPO": "#149d71",
+              "Residual SAC": "#9b57b3", "Classical": "#555566"}
     cases = inventory["cases"]
     lookup = {(s["case_id"], s["scenario"], s["speed"]): s for s in summary}
     speeds = inventory["protocol"]["speeds"]
@@ -122,7 +125,7 @@ def plots(out, inventory, summary, demo):
     fig, axes = plt.subplots(1, 2, figsize=(12, 4.7), constrained_layout=True)
     for ax, task in zip(axes, ("figure8", "wrist")):
         for index, c in enumerate(c for c in selected if c["task"] == task):
-            stem = "sac_seed0" if c["family"] == "SAC" else "ppo_seed0"
+            stem = "sac_seed0" if c["family"] in ("SAC", "Residual SAC") else "ppo_seed0"
             manifest = read(ROOT / c["directory"] / f"{stem}_manifest.json")
             validation = [item["validation"] for item in manifest["checkpoints"]]
             x = [v["transitions"] / 1e6 for v in validation]
@@ -262,7 +265,7 @@ def document(out, inventory, summary, demo):
               "Circle uses a fixed candidate base, which was not tuned on circle. Other bases use integration seed-0 gains.", ""]
     paired = []
     for c in policies:
-        if c["family"] != "Residual PPO":
+        if c["family"] not in ("Residual PPO", "Residual SAC"):
             continue
         base = next(b for b in cases if b["kind"] == "classical" and b["task"] == c["task"]
                     and b["params"] == c["config"]["residual_base_params"]
@@ -319,6 +322,7 @@ def document(out, inventory, summary, demo):
               "## To do: experiments needed for complete result figures", "",
               table(["Priority", "Experiment / deliverable", "What is missing"], [
                   ["1", "Multiple training seeds", "Recover archived multi-seed pairs where available; train missing seeds and evaluate at least 0, 1, 2 for each reward/task. Report seed uncertainty. Four plants are not four training seeds."],
+                  ["1", "Residual SAC full training/evaluation", "Runner, checkpoint loader, paired evaluation and source-pinned plan are in residual_sac/. Run benchmark-shaped and tracking variants on figure8/position and wrist/pose for full budgets; correctness smoke checks are not trained performance results."],
                   ["1", "SAC reward/task matrix", "Score/publish integration's frozen tracking SAC pairs if recoverable; train/evaluate matched-budget shaped and tracking SAC on wrist/pose and current-interface circle."],
                   ["1", "Matched pure PPO/SAC circle runs", "Current circle pure-policy assets are legacy tracking-v3 diagnostics; train current-interface policies before making a circle algorithm ranking."],
                   ["1", "Publish completed residual pairs", "The four completed local 1M residual runs are measured here but not in the published catalog. Publish selected policy + matching VecNormalize + metadata; replace the old 200k figure8 snapshot."],

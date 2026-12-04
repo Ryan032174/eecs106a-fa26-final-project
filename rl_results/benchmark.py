@@ -67,6 +67,30 @@ def runtime_versions():
                           for name in ("mujoco", "numpy", "torch", "stable-baselines3")})
 
 
+def result_cache(rollouts_dir, description):
+    """Bind progress and replay files to the exact checkpoint set and evaluation protocol."""
+    payload = json.dumps(clean(description), sort_keys=True, separators=(",", ":"), allow_nan=False)
+    digest = hashlib.sha256(payload.encode("utf-8")).hexdigest()[:24]
+    return Path(rollouts_dir) / digest
+
+
+def include_residual_bases(cases):
+    """Add an exact ablation if a residual's embedded gains differ from the frozen baselines."""
+    for case in tuple(cases):
+        config = case.get("config", {})
+        if case["kind"] != "policy" or not config.get("residual_base"):
+            continue
+        same = lambda base: (base["kind"] == "classical" and base["task"] == case["task"]
+            and base["cost"] == case["cost"] and base["params"] == config["residual_base_params"]
+            and base.get("controller_name", base["label"]) == config["residual_base"])
+        if not any(same(base) for base in cases):
+            cases.append(dict(id=case["id"] + "__embedded_base", label="Embedded base: " + case["label"],
+                              controller_name=config["residual_base"], family="Classical", kind="classical",
+                              task=case["task"], cost=case["cost"], seed=case["seed"],
+                              params=dict(config["residual_base_params"]), experimental=False,
+                              constraint_penalty_weight=config["constraint_penalty_weight"]))
+
+
 def activate_benchmark(path):
     """Import only the selected checkout, never a mixture of two branch versions."""
     path = Path(path).resolve()
@@ -90,7 +114,7 @@ def policy_case(directory, algorithm, *, published=None, experimental=False):
         if sha(directory / filename) != pair[key]:
             raise ValueError(f"checkpoint pair mismatch: {directory / filename}")
     residual = bool(config.get("residual_base"))
-    family = "Residual PPO" if residual else algorithm
+    family = f"Residual {algorithm}" if residual else algorithm
     reward = config.get("reward_mode", config.get("reward_profile", "shaped"))
     task, cost = config["task"], config["cost"]
     identifier = f"{task}_{cost}__{family.lower().replace(' ', '_')}__{reward}"
@@ -107,7 +131,7 @@ def policy_case(directory, algorithm, *, published=None, experimental=False):
                 published=published is not None)
 
 
-def inventory(benchmark_root, residual_models):
+def inventory(benchmark_root, residual_models, residual_sac_models=None):
     catalog = read(ROOT / "trained_models/catalog.json")
     cases, skipped = [], []
     for entry in catalog["models"]:
@@ -116,9 +140,9 @@ def inventory(benchmark_root, residual_models):
         if entry["algorithm"] == "Residual PPO" and entry["task"] == "figure8":
             skipped.append(dict(**entry, reason="superseded by completed local 1M run"))
             continue
-        case = policy_case(directory, "SAC" if entry["algorithm"] == "SAC" else "PPO",
+        case = policy_case(directory, "SAC" if entry["algorithm"] in ("SAC", "Residual SAC") else "PPO",
                            published=entry, experimental=entry.get("experimental", False))
-        if case["config"].get("residual_base") and case["task"] == "figure8":
+        if case["family"] == "Residual PPO" and case["task"] == "figure8":
             skipped.append(dict(**entry, reason="superseded by completed local 1M run"))
             continue
         cases.append(case)
@@ -129,6 +153,15 @@ def inventory(benchmark_root, residual_models):
             if case["training_status"] != "complete" or case["recorded_transitions"] != 1_000_000:
                 raise ValueError(f"expected completed 1M residual run: {directory}")
             cases.append(case)
+    if residual_sac_models is not None:
+        for task, cost in (("figure8", "position"), ("wrist", "pose")):
+            for reward in ("shaped", "tracking"):
+                directory = Path(residual_sac_models) / reward / f"{task}_{cost}_seed0"
+                case = policy_case(directory, "SAC")
+                if (case["family"] != "Residual SAC" or case["training_status"] != "complete"
+                        or case["recorded_transitions"] != 1_000_000):
+                    raise ValueError(f"expected completed 1M residual SAC run: {directory}")
+                cases.append(case)
     for task, cost, filename in (("figure8", "position", "tuned_gains_velocity_dr.json"),
                                  ("wrist", "pose", "tuned_gains_velocity_dr_wrist_pose.json")):
         path = benchmark_root / "results" / filename
@@ -146,6 +179,7 @@ def inventory(benchmark_root, residual_models):
                       params=circle["config"]["residual_base_params"], experimental=False,
                       controller_name=circle["config"]["residual_base"],
                       constraint_penalty_weight=circle["config"]["constraint_penalty_weight"]))
+    include_residual_bases(cases)
     if len({c["id"] for c in cases}) != len(cases):
         raise ValueError("duplicate model identifiers")
     return cases, skipped
@@ -167,6 +201,9 @@ def load_controller(case):
     if case["kind"] == "classical":
         return make_controller(case.get("controller_name", case["label"]), case["params"], mode="velocity")
     path = ROOT / case["directory"]
+    if case["family"] == "Residual SAC":
+        from residual_sac.controller import load_residual_sac
+        return load_residual_sac(path.parent, seed=case["seed"], task=case["task"], cost=case["cost"])
     if case["family"] == "SAC":
         from sac.controller import load_sac
         return load_sac(path.parent, seed=case["seed"], task=case["task"], cost=case["cost"],
@@ -212,6 +249,8 @@ def main():
     parser.add_argument("--benchmark-root", type=Path, required=True)
     parser.add_argument("--residual-models", type=Path,
                         default=ROOT / "results/_tmp_residual_ppo_push/residual_ppo/models")
+    parser.add_argument("--residual-sac-models", type=Path,
+                        help="optional root containing completed shaped/ and tracking/ residual SAC runs")
     parser.add_argument("--out-dir", type=Path, default=ROOT / "results/rl_summary")
     parser.add_argument("--rollouts-dir", type=Path, default=ROOT / "results/_tmp_rl_summary_rollouts")
     parser.add_argument("--demo-speed", type=float, choices=SPEEDS, default=0.25)
@@ -229,7 +268,7 @@ def main():
 
     for path in (args.out_dir, args.rollouts_dir):
         path.mkdir(parents=True, exist_ok=True)
-    cases, skipped = inventory(benchmark_root, args.residual_models)
+    cases, skipped = inventory(benchmark_root, args.residual_models, args.residual_sac_models)
     demo_ids = choose_demo(cases)
     rng = np.random.default_rng(9999)
     scenarios = {"heldout": [sample_plant(rng) for _ in range(4)],
@@ -253,13 +292,15 @@ def main():
     if inventory_path.exists() and read(inventory_path) != description:
         raise RuntimeError("output belongs to a different protocol/checkpoint set; choose a new --out-dir")
     write(inventory_path, description)
-    episode_path = args.rollouts_dir / "episodes.jsonl"
+    cache_dir = result_cache(args.rollouts_dir, description)
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    episode_path = cache_dir / "episodes.jsonl"
     rows = [json.loads(line) for line in episode_path.read_text().splitlines()] if episode_path.exists() else []
     done = {(r["case_id"], r["scenario"], r["speed"], r["plant_index"]) for r in rows}
     if len(done) != len(rows):
         raise RuntimeError("duplicate episodes in resume file")
     refs = {}
-    demo = {"protocol": protocol, "rollouts_dir": relative(args.rollouts_dir), "models": []}
+    demo = {"protocol": protocol, "rollouts_dir": relative(cache_dir), "models": []}
     started = time.perf_counter()
     for number, case in enumerate(cases, 1):
         print(f"[{number}/{len(cases)}] {case['id']}", flush=True)
@@ -273,7 +314,7 @@ def main():
                 for plant_index, plant in enumerate(plants):
                     key = (case["id"], scenario, speed, plant_index)
                     is_demo = case["id"] in demo_ids and scenario == "heldout" and speed == args.demo_speed and plant_index == 0
-                    rollout_path = args.rollouts_dir / f"{case['id']}.npz"
+                    rollout_path = cache_dir / f"{case['id']}.npz"
                     if key in done and (not is_demo or rollout_path.exists()):
                         continue
                     if controller is None:
@@ -308,8 +349,8 @@ def main():
                    and r["speed"] == args.demo_speed and r["plant_index"] == 0)
         demo["models"].append(dict(id=identifier, label=case["family"], reward=case["config"]["reward_mode"],
                                    selected_transitions=case["selected_transitions"],
-                                   rollout_sha256=sha(args.rollouts_dir / f"{identifier}.npz"),
-                                   rollout=relative(args.rollouts_dir / f"{identifier}.npz"), metrics=row))
+                                   rollout_sha256=sha(cache_dir / f"{identifier}.npz"),
+                                   rollout=relative(cache_dir / f"{identifier}.npz"), metrics=row))
     if len(rows) != len(cases) * 20:
         raise RuntimeError("incomplete evaluation")
     write(args.out_dir / "summary.json", summarize(rows))

@@ -4,7 +4,7 @@ import json
 import numpy as np
 import pytest
 
-from rl_results.benchmark import choose_demo, summarize
+from rl_results.benchmark import choose_demo, include_residual_bases, result_cache, summarize
 from rl_results.view import load_demo
 
 
@@ -42,6 +42,28 @@ def test_missing_optional_servo_telemetry_is_preserved_as_unknown():
     result, = summarize([row(servo_acc_limit_pct=None), row(servo_acc_limit_pct=None)])
     assert result["servo_acc_limit_pct"] is None
     assert result["ee_rmse_mm"] == 1.0
+
+
+def test_caches_do_not_reuse_results_for_changed_checkpoints_or_benchmark(tmp_path):
+    original = dict(protocol=dict(commit="a"), cases=[dict(id="same", policy_sha256="first")])
+    changed_policy = dict(protocol=dict(commit="a"), cases=[dict(id="same", policy_sha256="second")])
+    changed_harness = dict(protocol=dict(commit="b"), cases=original["cases"])
+    assert result_cache(tmp_path, original) != result_cache(tmp_path, changed_policy)
+    assert result_cache(tmp_path, original) != result_cache(tmp_path, changed_harness)
+    assert result_cache(tmp_path, original) == result_cache(tmp_path, dict(reversed(list(original.items()))))
+
+
+def test_residual_ablation_uses_exact_custom_gains_and_is_not_duplicated():
+    config = dict(residual_base="PID+ModelFF (feasible ref)", residual_base_params=dict(kp=7.0),
+                  constraint_penalty_weight=1000.0)
+    cases = [dict(id="res_sac", label="Residual SAC / tracking", kind="policy", task="figure8", cost="position",
+                  seed=0, config=config)]
+    include_residual_bases(cases)
+    assert len(cases) == 2
+    assert cases[1]["params"] == dict(kp=7.0)
+    assert cases[1]["controller_name"] == config["residual_base"]
+    include_residual_bases(cases)
+    assert len(cases) == 2
 
 
 def test_demo_selection_uses_saved_validation_and_completed_current_runs():
