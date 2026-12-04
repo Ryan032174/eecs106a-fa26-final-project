@@ -19,7 +19,7 @@ make up for the slider; don't touch the pendant beyond reading it.
 |---|---|---|
 | Task | `figure8` at 0.25x (peak 0.51 rad/s), then 0.4x (0.82 rad/s) if clean; 0.4x needs `-p a_max:=6.0` (the node's default 3 rad/s^2 command-rate limit makes every controller abort; lab sweep Nov 29), only with the TA's OK | under the node's 1 rad/s cap; inside the PPO training speeds (0.25-1.0x) |
 | Loop rate | `rate_hz:=100.0` for **every** controller | same interface for all (fairness); PPO decides at 50 Hz, so the loop must be a multiple of 50 |
-| Controllers | PID+g, MPC (feasible ref), PID+ModelFF (feasible ref; frozen gains in results/tuned_gains_velocity_dr.json, never the results/v2/ refined gains), PPO residual, PPO (tracking reward: rehearsal 1.98 mm L2 RMSE, 0.69 deg tilt, passes the 0.15 rad joint guard; the shaped-reward PPO did not, 5.5 deg tilt, Nov 29) | Maria's baseline, best model-based, Mihir's, both RL variants |
+| Controllers | PID+g, MPC (feasible ref), PID+ModelFF (feasible ref; frozen gains in results/tuned_gains_velocity_dr.json, never the results/v2/ refined gains), PPO residual, PPO (tracking reward: rehearsal 1.98 mm L2 RMSE, 0.69 deg tilt, passes the 0.15 rad joint guard (L-infinity over joints); the shaped-reward PPO did not, 5.5 deg tilt, Nov 29) | Maria's baseline, best model-based, Mihir's, both RL variants |
 | Repeats | 2 per controller per speed | shows run-to-run spread |
 
 ## Step 0: on the laptop, before the lab
@@ -79,11 +79,13 @@ post the output in the group. Then, in EVERY terminal that runs the node:
 (without it the gains file is not found and the node refuses to start).
 
 0. Start pose: the arm rests at the lab tuck pose, far from the figure-8 start (HOME_Q);
-   the node refuses live runs unless the arm is within 0.3 rad of the start. Show the TA
-   the staged move (tuck -> arm up -> wrists -> forearm down, base kept at 4.725 =
-   HOME_Q + 2*pi) and do it with the TA present. The node subtracts the base's whole turn
-   from its readings, so every controller (PPO included) sees the simulator's angles and the
-   base never unwinds. Reverse the staged move to return to tuck at the end.
+   the node refuses live runs unless the arm is within 0.3 rad of the start. The TA performs
+   or supervises the move from tuck to the start (HOME_Q, base kept at 4.725 = HOME_Q + 2*pi)
+   with the course's approved method (pendant or the course validator); the repo has no
+   verified intermediate joint targets for it. If the TA will not do it, dry runs only. Never
+   send a large joint move to scaled_joint_trajectory_controller directly. The node subtracts
+   the base's whole turn from its readings, so every controller (PPO included) sees the
+   simulator's angles and the base never unwinds. Back to tuck at the end the same way.
 1. Servo step tests at 20 % slider (`scripts/hw_step_test.py`, see its docstring),
    then the same at 40 %: tells us whether the slider scales velocity commands.
 2. Live runs, slowest and simplest first; stop at the first surprise:

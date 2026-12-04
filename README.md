@@ -132,7 +132,7 @@ python scripts/train_ppo.py --task figure8 --cost position --reward tracking --s
 python scripts/train_ppo.py --task wrist --cost pose --reward tracking --seeds 0 1 2 --steps 1000000 --envs 6 --out-dir results/ppo_tracking_wrist_pose
 # evaluate_velocity.py writes the frozen file names into --out-dir (default results/): use a
 # separate --out-dir, then rename the outputs to *_tracking.* (see results/metrics_velocity_tracking.csv)
-python scripts/evaluate_velocity.py --task figure8 --cost position --ppo 0 1 2 --ppo-dir results/ppo_tracking_figure8
+python scripts/evaluate_velocity.py --task figure8 --cost position --ppo 0 1 2 --ppo-dir results/ppo_tracking_figure8 --out-dir results/tracking_eval
 ```
 (The figure-8 seed 0 in the committed results is the pilot run, `results/ppo_tracking_pilot`,
 identical settings.)
@@ -193,10 +193,10 @@ code does), never commands more than 1 rad/s, aborts to zero if the joint leaves
 | Same data distribution | the same randomization (`randomization.py`): classical tuning uses 6 fixed draws per seed, RL samples a new plant and speed every episode (far more draws; see Budget) |
 | Properly applied baselines | joint-space controllers also run on a feasible re-planned reference (`... (feasible ref)`), scored against the original task |
 | Held-out testing | 4 plants from an unused seed, plus +2 kg payload outside the training range. The held-out runs reuse the sensor-noise sequences of tuning conditions 0-3 (`UREnv(seed=i)` in both); negligible at 1.5e-5 rad, but not independent noise |
-| Decision rate (not equal) | velocity: PPO, SAC 50 Hz; PPO residual 50 Hz on a 500 Hz PID+ModelFF; PID+g 125 Hz; MPC 250 Hz (its tuner's pick; the raw-reference MPC picked 100 Hz on one wrist seed); NMPC 100 Hz (50 Hz on some wrist/pose seeds); VelPID+FF, PID+ModelFF 500 Hz. torque: PPO t1/t2 100 Hz; MPC 100 Hz; NMPC 50-100 Hz; PID+FF, PID+g, CTC 500 Hz. Matched-rate check: MPC (feasible ref) re-tuned at 50 Hz (`results/tuned_gains_velocity_dr_matched50hz.json`) |
+| Decision rate (not equal) | velocity: PPO, SAC 50 Hz; PPO residual 50 Hz on a 500 Hz PID+ModelFF; PID+g 125 Hz; MPC 250 Hz (its tuner's pick; the raw-reference MPC picked 100 Hz on one wrist seed); NMPC 100 Hz (50 Hz on one wrist/pose seed); VelPID+FF, PID+ModelFF 500 Hz. torque: PPO t1/t2 100 Hz; MPC 100 Hz; NMPC 50-100 Hz; PID+FF, PID+g, CTC 500 Hz. Matched-rate check: MPC (feasible ref) re-tuned at 50 Hz (`results/tuned_gains_velocity_dr_matched50hz.json`) |
 | Reference (not equal) | "(feasible ref)" rows track an offline re-planned joint reference within speed/acceleration limits; PPO, SAC, t1, t2 track the raw IK reference (wrist: 1.7x the speed limit at 1.0x) |
-| Budget (not equal) | classical: Optuna 40-200 trials x 6 plants x 3 seeds, about 1,800-7,100 s of simulated time per seed; RL steps are decisions (50 Hz: 0.02 s each): PPO shaped 3M steps = 60,000 s (10M: 1 seed), PPO tracking and SAC 1M = 20,000 s, t1 3M and t2 1M at 100 Hz = 30,000 / 10,000 s per seed |
-| Hardware rate | on the arm every controller runs in the node's 100 Hz loop with its simulation-tuned gains (PID+g tuned at 125 Hz, MPC 250 Hz, PID+ModelFF 500 Hz; the node warns); hardware runs are compared with `hw_rehearse.py` (same 100 Hz loop and safety layer), not with the simulation tables. Known small gap: the hardware limiter's command is not fed back to MPC's offset observer (differs by at most 0.013 rad/s, on 0-1.5 % of steps, in rehearsal) |
+| Budget (not equal) | classical: Optuna 40-200 trials x 6 plants x 3 seeds, about 700-10,000 s of simulated time per seed (failing trials stop early); RL steps are decisions (50 Hz: 0.02 s each): PPO shaped 3M steps = 60,000 s (10M: 1 seed), PPO tracking and SAC 1M = 20,000 s, t1 3M and t2 1M at 100 Hz = 30,000 / 10,000 s per seed |
+| Hardware rate | on the arm every controller runs in the node's 100 Hz loop with its simulation-tuned gains (PID+g tuned at 125 Hz, MPC 250 Hz, PID+ModelFF 500 Hz; the node warns); hardware runs are compared with `hw_rehearse.py` (same 100 Hz loop and safety layer), not with the simulation tables. The command the hardware session actually sends is fed back to the offset observers of MPC, the shared limiter, PID+ModelFF and the residual before each decision (`notify_sent`, Dec 3) |
 | Limit violations (how counted) | the constraint penalty and the "violations per run" counts judge each command against the servo's speed/acceleration limit using an observer's estimate of the servo state: MPC/NMPC are judged with their own observer (`env.py`), every other controller with the monitor's (gain 0.2), so the counts are partly model-dependent. Plant-side check, the same for everyone: `scripts/servo_limit_check.py` measures how often the simulated servo itself hit its acceleration limit (also the `servo_acc_limit_pct` column of new evaluations). On the wrist at 1.0x MPC/NMPC never do (0 %), the feasible-ref PID-type controllers 0.1-2.4 % of steps although the monitor counts 0 for them (checked on tuning seed 0, one plant) |
 | Action authority | PPO/SAC: qd_ref +/-0.5 rad/s around the reference, no limiter; PPO residual +/-0.05 rad/s inside the limiter; classical: full range behind the limiter or MPC's QP |
 
@@ -208,9 +208,10 @@ The [PPO loss explanation](docs/PPO_LOSS.md) describes every reward and optimize
 term and includes commands for replaying the trained checkpoint in the browser.
 For the circle penalty experiment, run `train_ppo.py --task circle --check-only` first
 (the constraint penalty defaults to 1000 everywhere). Matched baseline tuning uses
-`tune.py --mode velocity --task circle --dr 6 --rate-hz 50`; `evaluate_velocity.py` reads the
-rate and penalty from the gains file, so pass only `--task circle` and `--ppo-dir` pointing
-to the circle checkpoints.
+`tune.py --mode velocity --task circle --dr 6 --rate-hz 50`, which writes
+`results/tuned_gains_velocity_dr_circle_50hz.json`; `evaluate_velocity.py` reads the rate and
+penalty from that gains file:
+`python scripts/evaluate_velocity.py --task circle --gains results/tuned_gains_velocity_dr_circle_50hz.json --out-dir results/circle --ppo-dir <circle PPO folder> --ppo 0 1 2`.
 The classical action range is broader than PPO's +/-0.5 rad/s residual range;
 equal scoring and rate do not fully equalize this comparison.
 

@@ -145,7 +145,7 @@ REPRO = [  # (label, frozen file, frozen controller, repro file, repro controlle
 
 
 def max_abs_diff(frozen, frozen_ctrl, repro, repro_ctrl):
-    """Largest |RMSE difference| (mm) over matching episodes, or None if either file is missing."""
+    """Largest |difference| of L2 position RMSE (mm) over matching episodes, or None if either file is missing."""
     import csv
     if not (pathlib.Path(frozen).exists() and pathlib.Path(repro).exists()):
         return None
@@ -182,6 +182,8 @@ def frozen_name(controller, path):
 
 
 def main():
+    import argparse
+    argparse.ArgumentParser(description=__doc__.splitlines()[0]).parse_args()
     lines = ["# Checks of the protocol against the frozen results\n",
              "L2 position RMSE in mm at 1.0x, held-out plants (+2 kg payload in brackets); median over tuning "
              "seeds of the mean over plants; FAIL if any run failed; '-' = not run. "
@@ -192,7 +194,7 @@ def main():
         b = cell(new, frozen_name(new_name or ctrl, new) if new_name else ctrl)
         lines.append(f"| {check} | {task} | {ctrl} | {a} | {b} |")
     lines += ["", "## Reproduction of the frozen RL results (same noise as the frozen evaluation)\n",
-              "| policy | episodes compared | max abs difference (mm) | reproduces |", "|---|---|---|---|"]
+              "| policy | episodes compared | max abs difference of L2 position RMSE (mm) | reproduces |", "|---|---|---|---|"]
     for label, frozen, fc, repro, rc in REPRO:
         res = max_abs_diff(frozen, fc, repro, rc)
         if res is None:

@@ -39,9 +39,11 @@ Observation normalization uses VecNormalize's running statistics. Evaluation
 uses a frozen copy and the same float64 calculation followed by a float32 cast.
 With `--reward exact`, reward normalization is disabled and gamma = 1, so the reward is exactly
 the benchmark cost below. The default `--reward shaped` and the `--reward tracking` used for the
-headline results instead normalize rewards (VecNormalize) with gamma 0.98 at 50 Hz (0.99 above);
-every mode selects checkpoints and is scored on the exact objective. PPO uses its usual clipped
-policy surrogate and value regression.
+headline results instead normalize rewards (VecNormalize) with gamma 0.98 at 50 Hz (0.99 above,
+i.e. v2/t1/t2 at 100 Hz); every mode selects checkpoints and is scored on the exact objective.
+The r100/r250 rate-check interfaces instead scale gamma and GAE lambda per decision
+(0.98^(50/rate), 0.95^(50/rate)) to keep the same time horizon as at 50 Hz.
+PPO uses its usual clipped policy surrogate and value regression.
 
 ## Benchmark cost and MPC constraint penalties
 
@@ -102,7 +104,7 @@ this MPC QP. Penalties do not turn a learned policy into a hard-constrained QP.
 Natural completion and failure both return `terminated=True, truncated=False`;
 SB3 does not bootstrap a terminal value past the end of the reference. Rollout
 buffer cuts within an unfinished episode retain normal value bootstrapping.
-GAE lambda remains 0.95. Successful stream costs and rewards are not clipped.
+GAE lambda remains 0.95 (r100/r250: scaled per decision, above). Successful stream costs and rewards are not clipped.
 
 ## Failure handling
 
@@ -222,7 +224,8 @@ uv pip install --python .venv/Scripts/python.exe -r requirements-ppo.txt
 
 # Retune all baselines at the matched rate and current failure protocol.
 .venv/Scripts/python.exe -B scripts/tune.py --mode velocity --task circle --dr 6 --trials 30 --seeds 3 --rate-hz 50 --constraint-penalty 1000
-.venv/Scripts/python.exe -B scripts/evaluate_velocity.py --task circle --ppo-dir results/ppo_circle_comparison --ppo 0 1 2
+# tune.py --rate-hz 50 writes results/tuned_gains_velocity_dr_circle_50hz.json
+.venv/Scripts/python.exe -B scripts/evaluate_velocity.py --task circle --gains results/tuned_gains_velocity_dr_circle_50hz.json --out-dir results/circle --ppo-dir results/ppo_circle_comparison --ppo 0 1 2
 ```
 
 Changing task/cost requires separate training and matching baseline tuning.

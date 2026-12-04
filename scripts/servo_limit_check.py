@@ -128,7 +128,7 @@ def main(argv=None):
             w.writerows(rows)
         md += [f"\n## {task} ({cost} cost)\n", "| controller | servo at limit (% of steps) | monitor (violations/run) | "
                "L2 RMSE (mm) | solver failures |", "|---|---|---|---|---|"]
-        print(f"{'controller':28s} {'servo at limit %':>17s} {'monitor/run':>12s} {'RMSE mm':>9s} {'solver fails':>13s}")
+        print(f"{'controller':28s} {'servo at limit %':>17s} {'monitor/run':>12s} {'L2 RMSE mm':>11s} {'solver fails':>13s}")
         for name in dict.fromkeys(r["controller"] for r in rows):
             per = {}
             for r in rows:
@@ -139,7 +139,7 @@ def main(argv=None):
             lim, mon, rmse = med("servo_acc_limit_pct"), med("monitor_violations"), med("ee_rmse_mm")
             rm = "FAIL" if failed else f"{rmse:.2f}"
             fails = sum(r["solver_failures"] for v in per.values() for r in v)
-            print(f"{name:28s} {lim:17.1f} {mon:12.1f} {rm:>9s} {fails:13d}", flush=True)
+            print(f"{name:28s} {lim:17.1f} {mon:12.1f} {rm:>11s} {fails:13d}", flush=True)
             md.append(f"| {name} | {lim:.1f} | {mon:.1f} | {rm} | {fails} |")
     (args.out_dir / "servo_limit.md").write_text("\n".join(md) + "\n")
     print("saved", args.out_dir / "servo_limit.md")

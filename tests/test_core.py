@@ -1107,3 +1107,179 @@ def test_rl_env_feasible_ref_tracks_the_replanned_reference():
     assert np.all(np.isfinite(obs)) and np.isfinite(r)
     with pytest.raises(ValueError):
         URTrackingEnv(feasible_ref=True, residual_base="PID+ModelFF (feasible ref)", residual_params={})
+
+
+@pytest.mark.parametrize("interface", ["v1", "v2", "t1", "t2", "r100", "r250"])
+@pytest.mark.parametrize("reward", ["shaped", "tracking", "exact"])
+def test_ppo_discount_scaling_applies_only_to_rate_check_interfaces(interface, reward):
+    """r100/r250 scale gamma and GAE lambda to the 50 Hz time horizon; every other interface keeps
+    gamma = 0.98 (<= 50 Hz) / 0.99 (faster) for shaped/tracking, 1.0 for exact, and lambda = 0.95."""
+    from ppo.train import experiment_config, parse_args
+    from ur7e_bench.policy_interface import interface_spec
+    config, _ = experiment_config(parse_args(["--interface", interface, "--reward", reward]), 0)
+    rate = interface_spec(interface)["rate_hz"]
+    if interface in ("r100", "r250"):
+        gamma, lam = 0.98 ** (50.0 / rate), 0.95 ** (50.0 / rate)
+    else:
+        gamma, lam = (0.98 if rate <= 50 else 0.99), 0.95
+    if reward == "exact":
+        gamma = 1.0
+    assert config["ppo"]["gamma"] == pytest.approx(gamma, abs=1e-15)
+    assert config["ppo"]["gae_lambda"] == pytest.approx(lam, abs=1e-15)
+
+
+HARDWARE_VELOCITY_NAMES = ("PID+g", "PID+g (feasible ref)", "VelPID+FF", "VelPID+FF (feasible ref)", "PID+ModelFF",
+                           "PID+ModelFF (feasible ref)", "MPC (feasible ref)", "NMPC")
+
+
+def _offset_observers(ctrl):
+    """Objects whose u_prev an offset observer predicts with (limiter and/or MPC/NMPC itself)."""
+    out = []
+    if getattr(ctrl, "limiter", None) is not None:
+        out.append(ctrl.limiter)
+    try:
+        ctrl.u_prev
+        out.append(ctrl)
+    except AttributeError:
+        pass
+    base = getattr(ctrl, "base", None)
+    if base is not None:
+        out += _offset_observers(base)
+    return out
+
+
+@pytest.mark.parametrize("name", HARDWARE_VELOCITY_NAMES)
+def test_every_hardware_velocity_controller_observes_the_sent_command(name):
+    """Every velocity controller the hardware node runs (built as the node builds it, seed-0 tuned
+    gains, 100 Hz loop) has notify_sent, and it moves each offset observer's u_prev to the sent
+    command. Plain NMPC is refused by the node's builder, so it is built by the bench factory."""
+    import sys as _sys
+    import types as _types
+    _sys.path.insert(0, str(ROOT / "ros2/pid_gravity_control"))
+    from pid_gravity_control.build import make_controller as node_make
+    from ur7e_bench.controllers.factory import make_controller as factory_make
+    from ur7e_bench.env import Obs as _Obs
+    gains = ROOT / "results/tuned_gains_velocity_dr.json"
+    log = _types.SimpleNamespace(info=lambda m: None, warn=lambda m: None)
+    if name == "NMPC":
+        import json as _json
+        run = [r for r in _json.loads(gains.read_text())["controllers"][name] if r["seed"] == 0][0]
+        ctrl = factory_make(name, dict(run["best_params"], rate_hz=100.0))
+    else:
+        ctrl = node_make(name, str(gains), 0, {}, 100.0, log)
+    assert hasattr(ctrl, "notify_sent")
+    ref = figure_eight(speed=0.25)
+    ctrl.reset(ref)
+    ctrl.act(_Obs(0.0, ref.q[0], np.zeros(6)), ref)
+    observers = _offset_observers(ctrl)
+    assert observers, name
+    sent = np.full(6, 0.0123)
+    assert not all(np.allclose(o.u_prev, sent) for o in observers)
+    ctrl.notify_sent(sent)
+    for o in observers:
+        np.testing.assert_allclose(o.u_prev, sent)
+
+
+def test_residual_policy_notify_sent_reaches_its_and_the_base_limiter():
+    from ur7e_bench.controllers.factory import make_controller
+    from ur7e_bench.controllers.learned import ResidualPolicyController
+    from ur7e_bench.env import Obs as _Obs
+
+    class Zero:
+        def predict(self, o, deterministic=True):
+            return np.zeros(6, np.float32), None
+
+    ref = figure_eight(speed=0.25)
+    for base_name in ("PID+g", "PID+ModelFF"):
+        ctrl = ResidualPolicyController(make_controller(base_name, {"rate_hz": 100.0} if base_name == "PID+ModelFF"
+                                                        else {"kp": 10.0, "ki": 1.0, "kd": 0.1, "i_limit": 0.1}),
+                                        Zero())
+        ctrl.reset(ref)
+        ctrl.act(_Obs(0.0, ref.q[0], np.zeros(6)), ref)
+        sent = np.full(6, -0.0321)
+        ctrl.notify_sent(sent)
+        np.testing.assert_allclose(ctrl.limiter.u_prev, sent)
+        np.testing.assert_allclose(ctrl.base.limiter.u_prev, sent)
+
+
+def test_hardware_session_notifies_the_previously_sent_command_before_each_decision():
+    """The controller is told the command actually sent last (after the session's limits), right
+    before its next decision; the first decision gets no notification."""
+    import sys as _sys
+    _sys.path.insert(0, str(ROOT / "ros2/pid_gravity_control"))
+    from pid_gravity_control.session import HardwareSession
+
+    calls = []
+
+    class Recorder(Controller):
+        name = "recorder"
+        output = "velocity"
+        rate_hz = 50.0                    # decides every 2nd tick of the 100 Hz loop
+
+        def act(self, obs, ref):
+            calls.append(("act", obs.t))
+            return np.full(6, 5.0)        # far above v_max / a_max: the session changes it
+
+        def notify_sent(self, u):
+            calls.append(("sent", np.asarray(u).copy()))
+
+    ref = figure_eight(speed=0.25)
+    s = HardwareSession(Recorder(), ref, rate_hz=100.0, v_max=1.0, a_max=3.0, error_abort=np.inf)
+    sent = [s.step(0.01 * k, ref.q[0], np.zeros(6), 0.01) for k in range(5)]
+    kinds = [c[0] for c in calls]
+    assert kinds == ["act", "sent", "act", "sent", "act"]
+    np.testing.assert_allclose(calls[1][1], sent[1])     # before the tick-2 decision: tick 1's command
+    np.testing.assert_allclose(calls[3][1], sent[3])
+    assert not np.allclose(calls[1][1], 5.0)
+
+
+def test_numpy_policy_loader_tracks_the_feasible_reference_when_trained_on_it(tmp_path):
+    """A .npz exported from a --feasible-ref PPO run loads wrapped in FeasibleReference, exactly
+    as load_ppo does in simulation (same re-planned reference, same w_ori)."""
+    import json
+    from ur7e_bench.controllers.factory import FeasibleReference
+    from ur7e_bench.controllers.learned import PolicyController
+    from ur7e_bench.controllers.numpy_policy import load_policy_npz
+    rng = np.random.default_rng(1)
+    w = [rng.normal(size=(8, 90)) * 0.1, rng.normal(size=(6, 8)) * 0.1]
+    b = [np.zeros(8), np.zeros(6)]
+    for feasible, lever, w_ori in ((True, 0.1, 0.01), (True, 0.0, 1e-4), (False, 0.1, None)):
+        path = tmp_path / f"p_{feasible}_{lever}.npz"
+        cfg = {"task": "wrist", "cost": "pose", "seed": 0, "feasible_ref": feasible,
+               "weights": {"ori_lever_m": lever}}
+        np.savez(path, n_layers=2, activation="tanh", obs_mean=np.zeros(90), obs_var=np.ones(90), clip_obs=10.0,
+                 eps=1e-8, config_json=json.dumps(cfg),
+                 **{f"w{i}": wi for i, wi in enumerate(w)}, **{f"b{i}": bi for i, bi in enumerate(b)})
+        ctrl = load_policy_npz(path)
+        assert ctrl.benchmark_config["feasible_ref"] is feasible
+        if feasible:
+            assert isinstance(ctrl, FeasibleReference) and isinstance(ctrl.inner, PolicyController)
+            assert ctrl.w_ori == pytest.approx(w_ori) and ctrl.name == "PPO (feasible ref)"
+        else:
+            assert isinstance(ctrl, PolicyController)
+
+
+def test_find_policy_dir_filters_and_refuses_ties(tmp_path):
+    import importlib.util as _u
+    import json
+    spec = _u.spec_from_file_location("find_policy_dir", ROOT / "scripts/find_policy_dir.py")
+    fp = _u.module_from_spec(spec)
+    spec.loader.exec_module(fp)
+
+    def make(rel, seeds, **cfg):
+        d = tmp_path / rel
+        d.mkdir(parents=True, exist_ok=True)
+        for s in seeds:
+            (d / f"ppo_seed{s}.zip").write_bytes(b"")
+            (d / f"ppo_seed{s}_checkpoint.json").write_text(json.dumps({"config": dict(
+                task="wrist", cost="pose", policy_interface="v1", reward_mode="tracking", **cfg)}))
+    make("raw", [0, 1, 2], requested_transitions=3_000_000)
+    make("feas_3m", [0, 1], feasible_ref=True, requested_transitions=3_000_000)
+    make("feas_10m", [0, 1], feasible_ref=True, requested_transitions=10_000_000)
+    make("checks/feas_more", [0, 1, 2, 3], feasible_ref=True, requested_transitions=3_000_000)
+    assert fp.find("wrist", "pose", root=tmp_path) == (tmp_path / "raw", [0, 1, 2])
+    assert fp.find("wrist", "pose", root=tmp_path, steps=10_000_000) is None
+    assert fp.find("wrist", "pose", root=tmp_path, feasible_ref=True, steps=10_000_000) == (tmp_path / "feas_10m", [0, 1])
+    with pytest.raises(fp.Ambiguous) as e:          # results/checks/ is skipped; two folders tie with 2 seeds
+        fp.find("wrist", "pose", root=tmp_path, feasible_ref=True)
+    assert sorted(d.name for d, _ in e.value.candidates) == ["feas_10m", "feas_3m"]

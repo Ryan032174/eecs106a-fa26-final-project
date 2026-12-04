@@ -17,8 +17,8 @@ Whole turns are subtracted from every joint reading, so controllers see simulato
 angles. Before streaming it does the small final move to the start with the
 scaled_joint_trajectory_controller action and switches controllers with `ros2 control switch_controllers`; on any
 exit it sends zeros and switches back. A watchdog thread sends zeros if the loop stops
-publishing for 3 periods while streaming (e.g. a solver or the process stalls); Ctrl-C during
-the move to the start cancels that trajectory goal.
+publishing for watchdog_s seconds while streaming (ROS parameter, default max(3 periods, 0.05 s);
+e.g. a solver or the process stalls); Ctrl-C during the move to the start cancels that trajectory goal.
 
   ros2 run pid_gravity_control hardware_node --ros-args -p dry_run:=false -p rate_hz:=100.0 -p speed:=0.25 -p gains_file:=<repo>/results/tuned_gains_velocity_dr.json
   ros2 run pid_gravity_control hardware_node --ros-args -p controller:=PPO -p rate_hz:=100.0 \
@@ -102,6 +102,10 @@ class HardwareNode(Node):
         self.task = P("task", "figure8").value                     # figure8 | wrist (references.TASKS)
         self.speed = float(P("speed", 0.25).value)
         self.rate_hz = float(P("rate_hz", 100.0).value)
+        # stall threshold of the command watchdog (s); <= 0 means the default max(3 periods, 0.05 s)
+        self.watchdog_s = float(P("watchdog_s", 0.0).value)
+        if not self.watchdog_s > 0:
+            self.watchdog_s = max(3.0 / self.rate_hz, 0.05)
         self.v_max = float(P("v_max", 1.0).value)
         self.a_max = float(P("a_max", 3.0).value)
         self.error_abort = float(P("error_abort", 0.15).value)
@@ -160,7 +164,7 @@ class HardwareNode(Node):
             raise AbortRun(f"refusing to publish a non-finite or malformed command: {u}")
         if self._watchdog_tripped and np.any(u):
             raise AbortRun("watchdog stopped the arm (control loop stalled)")
-        self._last_pub = time.perf_counter()
+        self._last_pub = time.perf_counter()     # only a command that passed both checks counts
         if self.dry_run:
             return
         msg = Float64MultiArray()
@@ -168,18 +172,18 @@ class HardwareNode(Node):
         self.cmd_pub.publish(msg)
 
     def _watchdog(self) -> None:
-        """Send zeros if the streaming loop has not published for 3 periods (stalled solver,
+        """Send zeros if the streaming loop has not published for watchdog_s seconds (stalled solver,
         GC pause, hung process): forward_velocity_controller keeps the last command otherwise."""
         while True:
             period = 1.0 / self.rate_hz
             time.sleep(period / 2)
             if (self._streaming and not self.dry_run and not self._watchdog_tripped
-                    and time.perf_counter() - self._last_pub > 3 * period):
+                    and time.perf_counter() - self._last_pub > self.watchdog_s):
                 self._watchdog_tripped = True
                 msg = Float64MultiArray()
                 msg.data = [0.0] * 6
                 self.cmd_pub.publish(msg)
-                self.get_logger().error("WATCHDOG: no command for 3 periods, sent zeros")
+                self.get_logger().error(f"WATCHDOG: no command for {1e3 * self.watchdog_s:.0f} ms, sent zeros")
 
     def send_zero(self, repeats: int = 5) -> None:
         for _ in range(repeats):
@@ -263,7 +267,8 @@ class HardwareNode(Node):
         session = HardwareSession(ctrl, ref, rate_hz=self.rate_hz, v_max=self.v_max, a_max=self.a_max,
                                   error_abort=np.inf if self.dry_run else self.error_abort)
         log.info(f"controller={ctrl.name} ({ctrl.rate_hz:.0f} Hz decisions) task={ref.name} "
-                 f"loop={self.rate_hz:.0f} Hz dry_run={self.dry_run} length {session.total_time:.1f} s")
+                 f"loop={self.rate_hz:.0f} Hz dry_run={self.dry_run} length {session.total_time:.1f} s "
+                 f"watchdog={1e3 * self.watchdog_s:.0f} ms")
 
         q_now = self.wait_for_joint_states()
         self.q_offset, dist = branch_offsets(q_now, ref.q[0])

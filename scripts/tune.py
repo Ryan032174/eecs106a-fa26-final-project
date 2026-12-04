@@ -264,6 +264,10 @@ def main():
                     help="velocity MPC/NMPC: speed bound = this x pi in the QP (0.95 = the shared limiter's)")
     ap.add_argument("--out")
     args = ap.parse_args()
+    if args.wide_ranges and args.modelff_v2:
+        raise SystemExit("--wide-ranges and --modelff-v2 both replace the PID+ModelFF search space: use one")
+    if args.vel_limit_scale is not None and not 0.0 < args.vel_limit_scale <= 1.0:
+        raise SystemExit(f"--vel-limit-scale must be in (0, 1], got {args.vel_limit_scale}")
 
     spaces = dict(SPACES[args.mode])
     if args.mode == "velocity" and args.wide_ranges:

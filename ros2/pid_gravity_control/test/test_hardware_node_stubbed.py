@@ -212,9 +212,21 @@ def test_watchdog_zeros_the_arm_when_the_loop_stalls(tmp_path, monkeypatch):
     monkeypatch.setattr(session.HardwareSession, "step", stalling_step)
     node, switches, logs = _run(tmp_path, monkeypatch, dry_run=False)
     lines = node.get_logger().lines
+    assert any("watchdog=50 ms" in line for line in lines), lines   # default max(3 periods, 0.05 s) at 100 Hz
     assert any("WATCHDOG" in line for line in lines), lines
     assert any("ABORT" in line and "watchdog" in line for line in lines), lines
     assert np.allclose(STATE["cmd"], 0)                       # ended on zeros
+
+
+def test_watchdog_threshold_is_a_parameter(tmp_path):
+    _install_stubs()
+    sys.modules.pop("pid_gravity_control.hardware_node", None)
+    import pid_gravity_control.hardware_node as hn
+    for params, expected in ((dict(rate_hz=100.0), 0.05), (dict(rate_hz=20.0), 0.15),
+                             (dict(rate_hz=100.0, watchdog_s=0.2), 0.2)):
+        OVERRIDES.clear()
+        OVERRIDES.update(bench_root=BENCH_ROOT, log_dir=str(tmp_path), **params)
+        assert hn.HardwareNode().watchdog_s == pytest.approx(expected)
 
 
 def test_non_finite_command_aborts_and_never_reaches_the_arm(tmp_path, monkeypatch):

@@ -69,7 +69,7 @@ def parse_args(argv=None):
                     help="negative reward per violating joint/constraint per 20 ms (0 disables)")
     ap.add_argument("--interface", choices=("v1", "v2", "r100", "r250", "t1", "t2"), default="v1",
                     help="policy interface: v1 = original 90 obs at 50 Hz; v2 = + integral-of-error "
-                         "features at 100 Hz decisions; t1 = v2 on the TORQUE interface (torque "
+                         "features at 100 Hz decisions; r100 / r250 = v1 deciding at 100 / 250 Hz (rate check); t1 = v2 on the TORQUE interface (torque "
                          "correction on the reference's inverse-dynamics feedforward); t2 = torque "
                          "with PD-target actions (fixed joint PD towards q_ref + 0.02 rad x action) "
                          "(policy_interface.INTERFACES)")
@@ -168,6 +168,10 @@ def save_checkpoint(model, vecnorm, prefix, config):
     return record
 
 
+# interfaces whose gamma / GAE lambda are scaled per decision to the 50 Hz time horizon
+RATE_SCALED_INTERFACES = ("r100", "r250")
+
+
 def experiment_config(args, seed):
     from ur7e_bench.env import (MEASURED_JOINT_NOISE_STD, SERVO_ACC_LIMIT, SERVO_BANDWIDTH, SERVO_DELAY_STEPS,
                                 STREAM_HZ, UNSAFE_JOINT_ERR)
@@ -189,11 +193,14 @@ def experiment_config(args, seed):
     # model._generated_*.xml are temporary files that parallel tuning jobs create and delete
     paths = [p for p in paths if not p.name.startswith("_generated")]
     ppo = dict(n_steps=args.rollout_steps, batch_size=args.batch_size, learning_rate=3e-4,
-               # shaped/tracking: 0.98 per 20 ms decision (~1 s horizon). Faster interfaces scale gamma and
-               # GAE lambda per decision so both cover the same time as at 50 Hz (100 Hz: 0.98995, 0.9747;
-               # earlier v2 runs used 0.99 and 0.95, recorded in their checkpoint config)
-               gamma=(0.98 ** (50.0 / max(spec["rate_hz"], 50.0))) if args.reward in ("shaped", "tracking") else 1.0,
-               gae_lambda=0.95 ** (50.0 / max(spec["rate_hz"], 50.0)), ent_coef=0.0,
+               # shaped/tracking: 0.98 per 20 ms decision (~1 s horizon); v2/t1/t2 decide every 10 ms -> 0.99;
+               # GAE lambda 0.95. Only the rate-check interfaces r100/r250 scale gamma and GAE lambda per
+               # decision so both cover the same time as at 50 Hz (r100: 0.98995, 0.9747)
+               gamma=((0.98 ** (50.0 / spec["rate_hz"])) if args.interface in RATE_SCALED_INTERFACES
+                      else (0.98 if spec["rate_hz"] <= 50 else 0.99))
+               if args.reward in ("shaped", "tracking") else 1.0,
+               gae_lambda=(0.95 ** (50.0 / spec["rate_hz"])) if args.interface in RATE_SCALED_INTERFACES else 0.95,
+               ent_coef=0.0,
                clip_range=0.2, target_kl=0.02,
                n_epochs=10, vf_coef=0.5, max_grad_norm=0.5, normalize_advantage=True,
                policy_kwargs=dict(net_arch=dict(pi=[256, 256], vf=[256, 256]), log_std_init=args.log_std_init))

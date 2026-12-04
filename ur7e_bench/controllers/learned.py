@@ -136,6 +136,15 @@ class ResidualPolicyController(PolicyController):
             base_limiter.u_prev = u.copy()   # the base's offset observer must see the command actually sent
         return u
 
+    def notify_sent(self, u):
+        """Command actually sent after an outside limiter (hardware session): this limiter's and
+        the base's offset observers must see that one."""
+        self.limiter.notify_sent(u)
+        if hasattr(self.base, "notify_sent"):
+            self.base.notify_sent(u)
+        elif getattr(self.base, "limiter", None) is not None:
+            self.base.limiter.notify_sent(u)
+
 
 def load_ppo(seed: int = 0, results_dir=None, name: str = "PPO", *,
              expected_task=None, expected_cost=None) -> PolicyController:

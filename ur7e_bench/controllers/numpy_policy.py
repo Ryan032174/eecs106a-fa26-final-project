@@ -60,5 +60,9 @@ def load_policy_npz(path, name: str | None = None, base_rate_hz: float | None = 
                                         scale=config.get("residual_scale", 0.5), **stats)
     else:
         ctrl = PolicyController(policy, name=name or "PPO", interface=config.get("policy_interface", "v1"), **stats)
+        if config.get("feasible_ref"):   # trained on the feasible re-planned reference: track it here too (as load_ppo)
+            from .factory import FeasibleReference
+            lever = config.get("weights", {}).get("ori_lever_m", 0.0)
+            ctrl = FeasibleReference(ctrl, max(lever ** 2, 1e-4))
     ctrl.benchmark_config = config
     return ctrl

@@ -37,7 +37,7 @@ from ur7e_bench.references import TASKS  # noqa: E402
 
 
 def median_seed(name, mode, task, cost, speed):
-    """Tuning seed whose held-out RMSE (mean over plants, completed runs only) is the median at this speed."""
+    """Tuning seed whose held-out L2 position RMSE (mean over plants, completed runs only) is the median at this speed."""
     import csv
     sfx = ("" if task == "figure8" else "_" + task) + ("" if cost == "position" else "_" + cost)
     path = ROOT / "results" / f"metrics_{mode}{sfx}.csv"
@@ -53,7 +53,7 @@ def median_seed(name, mode, task, cost, speed):
         return 0
     ranked = sorted(per, key=lambda s: np.mean(per[s]))
     seed = ranked[len(ranked) // 2]
-    print(f"{name}: tuning seed {seed} (median held-out RMSE at {speed:g}x)")
+    print(f"{name}: tuning seed {seed} (median held-out L2 position RMSE at {speed:g}x)")
     return seed
 
 
@@ -171,7 +171,7 @@ def main():
     ap.add_argument("--payload", type=float, default=0.0, help="unmodeled extra payload, kg")
     ap.add_argument("--tuning-seed", default="0",
                     help="classical gains seed: 0, 1, 2 or 'median' (per controller, the seed with the median "
-                         "held-out RMSE at this speed, as make_rollout_figure.py; what make_clips.py uses)")
+                         "held-out L2 position RMSE at this speed, as make_rollout_figure.py; what make_clips.py uses)")
     ap.add_argument("--ppo-seed", type=int, default=0)
     ap.add_argument("--ppo-dir", type=pathlib.Path, default=None)
     ap.add_argument("--magnify", type=float, default=1.0)

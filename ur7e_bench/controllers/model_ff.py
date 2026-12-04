@@ -67,6 +67,10 @@ class VelocityModelFF(Controller):
         """Input-offset estimate the limiter enforced against (read by UREnv's monitor)."""
         return self.limiter.delta
 
+    def notify_sent(self, u):
+        """Command actually sent after an outside limiter (hardware session): observe that one."""
+        self.limiter.notify_sent(u)
+
     def _i_bound(self) -> np.ndarray | float:
         if not self.ki_in_vel_units:
             return self.i_limit

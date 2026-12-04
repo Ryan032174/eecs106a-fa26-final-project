@@ -88,6 +88,12 @@ class HardwareSession:
 
         c = 0.0
         decided = self.k % self.every == 0
+        if decided and self.k > 0 and hasattr(self.ctrl, "notify_sent"):
+            # the controller's offset observers (MPC/NMPC, shared limiter, PID+ModelFF, residual) must
+            # predict with the command the arm actually got last, not their own output, when this
+            # session's limit changed it; told right before each decision, so a controller deciding
+            # slower than this loop sees the last command really sent, not its decision tick's
+            self.ctrl.notify_sent(self.prev)
         if decided:
             t0 = _time.perf_counter()
             raw = np.asarray(self.ctrl.act(Obs(t, q, qd), self.ref), dtype=float)
@@ -98,10 +104,6 @@ class HardwareSession:
         self.k += 1
         u = self.limit(self.raw, min(dt, 2.5 * self.period))
         self.prev = u.copy()
-        if decided and hasattr(self.ctrl, "notify_sent"):
-            # the controller's offset observer (MPC, shared limiter) must predict with the command
-            # the arm actually got, not its own output, when this session's limit changed it
-            self.ctrl.notify_sent(u)
         for key, val in (("t", t), ("dt", dt), ("q", q), ("qd", qd), ("q_ref", q_ref),
                          ("cmd", u), ("raw", self.raw.copy()), ("compute_s", c)):
             self.log[key].append(val)

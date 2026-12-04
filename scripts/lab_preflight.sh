@@ -16,15 +16,20 @@ cd "$REPO" || exit 1
 [ "$(git branch --show-current)" = integration ]; check $? "on branch integration (git checkout integration)"
 git pull --ff-only origin integration; check $? "git pull"
 echo "  at: $(git log --oneline -1)"
+if git rev-parse --verify -q origin/integration >/dev/null; then
+  [ "$(git rev-parse HEAD)" = "$(git rev-parse origin/integration)" ]
+  check $? "lab PC is at origin/integration ($(git log --oneline -1 origin/integration))"
+fi
 
 echo "== 2. rebuild the node ($WS)"
 ( cd "$WS" && colcon build --packages-select pid_gravity_control ) ; check $? "colcon build"
+# colcon's setup.bash reads unset variables (COLCON_TRACE, ...): not under set -u
 # shellcheck disable=SC1091
-source "$WS/install/setup.bash"
+set +u; source "$WS/install/setup.bash"; set -u
 python3 -c "import pid_gravity_control.build as b, sys; sys.exit(0 if hasattr(b, 'branch_offsets') else 1)"
 check $? "installed node is the current version (start-pose check, joint-turn offsets)"
 python3 -c "import inspect, sys, pid_gravity_control.hardware_node as h, pid_gravity_control.session as s; \
-sys.exit(0 if '_watchdog' in inspect.getsource(h) and 'notify_sent' in inspect.getsource(s) else 1)"
+sys.exit(0 if 'watchdog_s' in inspect.getsource(h) and 'notify_sent' in inspect.getsource(s) else 1)"
 check $? "installed node has the Dec 3 safety layer (watchdog, NaN guards, observer feedback)"
 
 echo "== 3. policy files"

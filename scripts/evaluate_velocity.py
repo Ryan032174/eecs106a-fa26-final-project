@@ -97,15 +97,19 @@ def main():
     ap.add_argument("--out-dir", type=pathlib.Path, default=None,
                     help="output folder (default results/, the frozen benchmark filenames; required with --gains)")
     args = ap.parse_args()
-    if args.plants != HELDOUT_PLANTS and args.out_dir is None:
-        raise SystemExit("--plants: also pass --out-dir (the frozen tables use 4 plants)")
-    if args.noise_seed_offset and args.out_dir is None:
-        raise SystemExit("--noise-seed-offset: also pass --out-dir (the frozen tables use offset 0)")
-    if args.gains and args.out_dir is None:
-        raise SystemExit("--gains: also pass --out-dir, so the frozen results/metrics_*.csv are not overwritten "
-                         "with this file's controllers only")
-    out_given = args.out_dir is not None
     args.out_dir = args.out_dir or ROOT / "results"
+    if args.out_dir.resolve() == (ROOT / "results").resolve():
+        # results/ holds the frozen tables: whether --out-dir results was given or defaulted, a run
+        # that changes what is evaluated or how must write somewhere else
+        changed = [flag for flag, on in (
+            ("--only (a partial table must not replace the frozen one)", args.only is not None),
+            ("--gains (only this file's controllers would be written)", args.gains is not None),
+            (f"--plants {args.plants} (the frozen tables use {HELDOUT_PLANTS} plants)", args.plants != HELDOUT_PLANTS),
+            (f"--noise-seed-offset {args.noise_seed_offset} (the frozen tables use offset 0)",
+             args.noise_seed_offset != 0)) if on]
+        if changed:
+            raise SystemExit("refusing to write into results/ (the frozen benchmark tables) with "
+                             + "; ".join(changed) + ": pass --out-dir <another folder>")
 
     def rel(p):
         """Paths in the evaluation record, relative to the repo (no usernames in committed files)."""
@@ -133,8 +137,6 @@ def main():
     weight = tuned["constraint_penalty_weight"]
     lever = 0.1 if args.cost == "pose" else 0.0
     if args.only is not None:
-        if not out_given:
-            raise SystemExit("--only: also pass --out-dir (a partial table must not replace the frozen one)")
         unknown = set(args.only) - set(tuned["controllers"])
         if unknown:
             raise SystemExit(f"--only: {sorted(unknown)} not in {gains_path.name}")
