@@ -1,0 +1,64 @@
+{
+  "mode": "velocity",
+  "task": "figure8",
+  "cost": "position",
+  "cost_protocol": "stream-cost-v1",
+  "constraint_penalty_weight": 1000.0,
+  "gains_file": "tuned_gains_velocity_dr.json",
+  "ppo_dir": "results/ppo_tracking_figure8",
+  "residual_dir": "results/ppo_residual2_figure8",
+  "gains_sha256": "556120c170ec23c95bf016d895686f58e02b8751199f86f8ebb488541b7298d3",
+  "ppo_seeds": [
+    0,
+    1,
+    2
+  ],
+  "residual_seeds": [
+    0,
+    1,
+    2
+  ],
+  "sac_seeds": [
+    0,
+    1,
+    2
+  ],
+  "sac_dir": "sac/models/tracking",
+  "sac_experimental": false,
+  "sac_checkpoints": {
+    "0": {
+      "timesteps": 200000,
+      "policy_sha256": "472080fccd00d09c653312f0d4b9f5321150c47ce813fbca9d3f2bbca6d78c6b",
+      "training_git_commit": "a4c239d5f3cc03da6f6797bb12264a168b40b9c1",
+      "benchmark_profile": "integration-shared-v1",
+      "experimental_reward": null
+    },
+    "1": {
+      "timesteps": 200000,
+      "policy_sha256": "4e69821b8642987c75bd96cd357759bc7eb9f80834073c7517a7945f735099dd",
+      "training_git_commit": "a4c239d5f3cc03da6f6797bb12264a168b40b9c1",
+      "benchmark_profile": "integration-shared-v1",
+      "experimental_reward": null
+    },
+    "2": {
+      "timesteps": 200000,
+      "policy_sha256": "90c617ce33863f1a866fd3296bf5e385d52602f5055512f886b53632decd5250",
+      "training_git_commit": "1acbd352909b27e9e508b276c7138bcfffe0afea",
+      "benchmark_profile": "integration-shared-v1",
+      "experimental_reward": null
+    }
+  },
+  "heldout_seed": 9999,
+  "heldout_plants": 4,
+  "speeds": [
+    0.25,
+    0.5,
+    0.75,
+    1.0
+  ],
+  "noise_seed_offset": 100000,
+  "sensor_noise_std": 1.5e-05,
+  "ood_payload_kg": 2.0,
+  "episodes": 720,
+  "failed_episodes": 1
+}
