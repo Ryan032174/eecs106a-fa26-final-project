@@ -1,99 +1,86 @@
 # Lab session plan (live hardware runs)
 
-One page, in order. Assumes nothing about the lab PC since the last visit: the repo may be
-old or missing, the node may be an old build, the policy files may not be there, and the
-arm rests at the lab tuck pose. Details and background: `docs/HARDWARE_KIT.md`.
+One page, in order. Updated Dec 4 after the first live runs on r2d2 (Dec 3). Details and
+background: `docs/HARDWARE_KIT.md`.
 
-**Rules:** nothing that moves the arm without a TA in the room AND a second person with a
-hand on the E-stop. Alone, do parts A-C only. Write the speed-slider value down for every run.
+**Rules:** nothing that moves the arm without a TA's OK AND a second person with a hand on the
+E-stop. Alone, do parts A-C only. Write the speed-slider value down for every run.
+
+**What changed since Dec 3.** The pendant speed slider scales the velocity commands exactly by its
+value (measured on r2d2: arm speed / commanded speed = 0.20, 0.40, 0.60 at slider 20, 40, 60 %). At
+0.25x every tuned controller then hits the 1 rad/s command cap and aborts on the 0.15 rad tracking
+check (Dec 3: 1.97 s, 5.12 s, 9.78 s). The slider may not go to 100 %, so all runs use
+**slider 60 % and `speed:=0.15`**. In simulation with the slider modelled (it reproduces the Dec 3
+aborts to within 0.05 s) every shortlist controller completes there with commands peaking near
+0.62 rad/s, well under the cap.
+
+Every command below uses `$UR7E_BENCH_ROOT` (on r2d2: `export UR7E_BENCH_ROOT=~/eecs106a-integration`).
 
 ## A. Before leaving (laptop)
 
 - [ ] `hardware\ppo_tracking_figure8_position_seed0.npz` and `hardware\residual_figure8_position_seed0.npz`
-      exist (the rehearsal printed PPO and PPO residual "ok"). Copy both to a USB stick or Drive.
-      Missing? `python scripts/export_policy.py --seed 0 --ppo-dir results\ppo_tracking_pilot --out hardware\ppo_tracking_figure8_position_seed0.npz`
-      and `python scripts/export_policy.py --seed 0 --ppo-dir results\ppo_residual2_figure8`.
-- [ ] On the laptop: `git fetch` then `git log --oneline -1 origin/integration`; note that commit. The lab
-      PC must be on it (the preflight checks HEAD == origin/integration). Do not use the laptop's own
-      `git log --oneline -1`: the laptop may be a local results commit ahead.
+      are on the lab PC in `$UR7E_BENCH_ROOT/hardware/` (they were there on Dec 3). If not, copy them
+      from the laptop (USB/Drive). Do not use `ppo_figure8_position_seed0.npz` (old shaped-reward PPO).
 
 ## B. Lab PC setup (no motion, alone is fine)
 
+In every terminal:
 ```bash
-distrobox enter ros2                     # the container may be named `ros`
-# only if the repo is not there yet (the repo is private: use your GitHub login or a personal access token):
-cd ~ && git clone https://github.com/Ryan032174/eecs106a-fa26-final-project.git && cd eecs106a-fa26-final-project && git checkout integration
-# only if the workspace is not set up yet:
-pip install --user mujoco scipy osqp
-mkdir -p ~/ros_workspaces/project/src && cd ~/ros_workspaces/project/src && ln -s ~/eecs106a-fa26-final-project/ros2/pid_gravity_control .
-# always:
-mkdir -p ~/eecs106a-fa26-final-project/hardware   # copy the two .npz files here
-bash ~/eecs106a-fa26-final-project/scripts/lab_preflight.sh
-```
-- [ ] Preflight ends with **"All good"**: on integration at origin/integration (the commit noted in A),
-      node rebuilt, node has the Dec 3 safety layer, both policy files present, rehearsal 5 of 5 ok,
-      none TOO SLOW. Anything else: stop here, no motion, send the whole output.
-- [ ] If the preflight says the installed node is not the current version, the usual cause is a
-      copied (not symlinked) `pid_gravity_control` in the workspace. Check and fix:
-      ```bash
-      ls -l ~/ros_workspaces/project/src        # want: pid_gravity_control -> ~/eecs106a-fa26-final-project/ros2/pid_gravity_control
-      rm -rf ~/ros_workspaces/project/src/pid_gravity_control          # only the copy in the workspace
-      cd ~/ros_workspaces/project/src && ln -s ~/eecs106a-fa26-final-project/ros2/pid_gravity_control .
-      cd ~/ros_workspaces/project && colcon build --packages-select pid_gravity_control
-      bash ~/eecs106a-fa26-final-project/scripts/lab_preflight.sh     # again
-      ```
-
-## C. Dry runs (no motion, alone is fine)
-
-In every terminal that runs the node:
-```bash
-source ~/ros_workspaces/project/install/setup.bash && export UR7E_BENCH_ROOT=~/eecs106a-fa26-final-project
+source ~/ros_workspaces/project/install/setup.bash && export UR7E_BENCH_ROOT=~/eecs106a-integration
 ```
 ```bash
-ros2 run ur7e_utils enable_comms                                   # terminal 1
-ros2 run pid_gravity_control hardware_node --ros-args -p rate_hz:=100.0 -p speed:=0.25 \
-  -p gains_file:=$UR7E_BENCH_ROOT/results/tuned_gains_velocity_dr.json          # terminal 2, PID+g
-ros2 run pid_gravity_control hardware_node --ros-args -p rate_hz:=100.0 -p speed:=0.25 \
-  -p controller:=PPO -p policy_file:=$UR7E_BENCH_ROOT/hardware/ppo_tracking_figure8_position_seed0.npz
+git -C $UR7E_BENCH_ROOT status --short      # only results/log files; post anything else before going on
+bash $UR7E_BENCH_ROOT/scripts/lab_preflight.sh
+ros2 control list_controllers
 ```
-- [ ] Both finish without ABORT; the far-from-start warning ("staged move") is expected at the tuck pose.
-- [ ] `~/ur7e_hw_logs/`: loop dt median about 10 ms, p99 well under 25 ms.
+- [ ] Preflight ends with **"All good"** (pulls the latest integration, rebuilds the node, rehearsal 5 of 5 ok).
+- [ ] `forward_velocity_controller` inactive, `scaled_joint_trajectory_controller` active.
 
-## D. With the TA (partner on the E-stop)
+## C. Slider to 60 % and dry runs (no motion, alone is fine)
 
-1. [ ] **Start pose.** The TA performs or supervises the move from the lab tuck pose to the figure-8
-       start (HOME_Q, base kept at 4.725 = HOME_Q + 2*pi) using the course's approved method (pendant
-       or the course validator). The repo has no verified intermediate joint targets for this move.
-       If the TA will not do it, stop here (dry runs only). Never send a large joint move to
-       `scaled_joint_trajectory_controller` directly. The node refuses live runs more than 0.3 rad away.
-2. [ ] **Step tests (ask the TA whether they want them),** from the repo root, at 20 % slider, then 40 %.
-       Start with the smallest steps on a wrist joint (`--joint 3`, `4` or `5`):
-       ```bash
-       python3 scripts/servo_id.py plan --joint 5 --amps 0.1 0.2 --out plan_j5.csv   # plan (no robot)
-       python3 scripts/hw_step_test.py --plan plan_j5.csv --dry-run                  # validate only, never moves
-       python3 scripts/hw_step_test.py --plan plan_j5.csv --out step_j5.csv          # live, with the TA
-       python3 scripts/servo_id.py fit step_j5.csv
-       ```
-3. [ ] **Live runs at 0.25x, 2 each, simplest first.** Add `-p dry_run:=false` to the dry-run command:
+```bash
+ros2 service call /io_and_status_controller/set_speed_slider ur_msgs/srv/SetSpeedSliderFraction "{speed_slider_fraction: 0.6}"
+ros2 topic echo /speed_scaling_state_broadcaster/speed_scaling --once      # must print data: 60.0
+ros2 run ur7e_utils enable_comms                                           # terminal 1, if not running
+ros2 run pid_gravity_control hardware_node --ros-args -p controller:=PID+g -p task:=figure8 -p speed:=0.15 \
+  -p rate_hz:=100.0 -p tuning_seed:=0 -p gains_file:="$UR7E_BENCH_ROOT/results/tuned_gains_velocity_dr.json" -p dry_run:=true
+ros2 run pid_gravity_control hardware_node --ros-args -p controller:=PPO -p task:=figure8 -p speed:=0.15 \
+  -p rate_hz:=100.0 -p policy_file:="$UR7E_BENCH_ROOT/hardware/ppo_tracking_figure8_position_seed0.npz" -p dry_run:=true
+```
+- [ ] Both end with "Run complete"; loop dt median about 10 ms, no WATCHDOG. The far-from-start warning is
+      expected while the arm is at tuck.
+
+## D. With the TA's OK (partner on the E-stop)
+
+1. [ ] **Tuck -> start pose**, three staged moves (worked on Dec 3), one at a time, checking after each.
+       At 60 % slider each move takes about 1.7x its stated time.
    ```bash
-   ros2 run pid_gravity_control hardware_node --ros-args -p dry_run:=false -p rate_hz:=100.0 -p speed:=0.25 \
-     -p gains_file:=$UR7E_BENCH_ROOT/results/tuned_gains_velocity_dr.json                       # PID+g
-   ... same + -p "controller:=PID+ModelFF (feasible ref)"
-   ... same + -p "controller:=MPC (feasible ref)"
-   ... -p controller:=PPO -p policy_file:=$UR7E_BENCH_ROOT/hardware/ppo_tracking_figure8_position_seed0.npz
-   ... -p "controller:=PPO residual" -p policy_file:=$UR7E_BENCH_ROOT/hardware/residual_figure8_position_seed0.npz
+   ros2 action send_goal /scaled_joint_trajectory_controller/follow_joint_trajectory control_msgs/action/FollowJointTrajectory "{trajectory: {joint_names: [shoulder_pan_joint, shoulder_lift_joint, elbow_joint, wrist_1_joint, wrist_2_joint, wrist_3_joint], points: [{positions: [4.728, -1.571, 0.0, -1.405, 1.582, -3.139], velocities: [0,0,0,0,0,0], time_from_start: {sec: 10}}]}}"
+   # check: elbow about 0.0, lift about -1.571, the rest unchanged
+   ros2 action send_goal /scaled_joint_trajectory_controller/follow_joint_trajectory control_msgs/action/FollowJointTrajectory "{trajectory: {joint_names: [shoulder_pan_joint, shoulder_lift_joint, elbow_joint, wrist_1_joint, wrist_2_joint, wrist_3_joint], points: [{positions: [4.728, -1.571, 0.0, -1.571, -1.571, 0.0], velocities: [0,0,0,0,0,0], time_from_start: {sec: 12}}]}}"
+   # check: the three wrists at -1.571, -1.571, 0.0; lift and elbow unchanged
+   ros2 action send_goal /scaled_joint_trajectory_controller/follow_joint_trajectory control_msgs/action/FollowJointTrajectory "{trajectory: {joint_names: [shoulder_pan_joint, shoulder_lift_joint, elbow_joint, wrist_1_joint, wrist_2_joint, wrist_3_joint], points: [{positions: [4.728, -1.571, 1.571, -1.571, -1.571, 0.0], velocities: [0,0,0,0,0,0], time_from_start: {sec: 8}}]}}"
+   ros2 topic echo /joint_states --once
+   # /joint_states order is pan, wrist_2, wrist_3, wrist_1, elbow, lift: about 4.728, -1.571, 0.000, -1.571, 1.571, -1.571
    ```
-   Expected (rehearsal, L2 position RMSE): PID+g 0.07 mm, PID+ModelFF 0.08, MPC 0.11-0.12,
-   PPO 1.98, PPO residual 0.08. Real numbers will be larger (servo, slider, latency): that gap
-   is the result, not a failure.
-4. [ ] **Stop at the first surprise** and keep the log: an ABORT you don't understand, a
-       "WATCHDOG" line (the loop stalled; the node already sent zeros), unexpected motion.
-5. [ ] **0.4x: only if 0.25x was clean AND the TA agrees,** with `-p speed:=0.4 -p a_max:=6.0` in place of
-       `-p speed:=0.25` (keep the decimal points: an integer is rejected for a double parameter; at the
-       default a_max 3.0 every controller aborts on tracking error). Same order, 1-2 runs each.
-6. [ ] Back to tuck: the TA performs or supervises it with the same approved method as step 1.
+2. [ ] **Live runs, slider 60 %, `speed:=0.15`, in this order.** Dry run first (`dry_run:=true`), then 1-2
+       live runs (`dry_run:=false`). The node refuses to start more than 0.3 rad from the start pose.
+   ```bash
+   ros2 run pid_gravity_control hardware_node --ros-args -p controller:=PID+g -p task:=figure8 -p speed:=0.15 -p rate_hz:=100.0 -p tuning_seed:=0 -p gains_file:="$UR7E_BENCH_ROOT/results/tuned_gains_velocity_dr.json" -p dry_run:=false
+   ros2 run pid_gravity_control hardware_node --ros-args -p controller:=PPO -p task:=figure8 -p speed:=0.15 -p rate_hz:=100.0 -p policy_file:="$UR7E_BENCH_ROOT/hardware/ppo_tracking_figure8_position_seed0.npz" -p dry_run:=false
+   ros2 run pid_gravity_control hardware_node --ros-args -p controller:="MPC (feasible ref)" -p task:=figure8 -p speed:=0.15 -p rate_hz:=100.0 -p tuning_seed:=0 -p gains_file:="$UR7E_BENCH_ROOT/results/tuned_gains_velocity_dr.json" -p dry_run:=false
+   ros2 run pid_gravity_control hardware_node --ros-args -p controller:="PID+ModelFF (feasible ref)" -p task:=figure8 -p speed:=0.15 -p rate_hz:=100.0 -p tuning_seed:=0 -p gains_file:="$UR7E_BENCH_ROOT/results/tuned_gains_velocity_dr.json" -p dry_run:=false
+   ros2 run pid_gravity_control hardware_node --ros-args -p controller:="PPO residual" -p task:=figure8 -p speed:=0.15 -p rate_hz:=100.0 -p policy_file:="$UR7E_BENCH_ROOT/hardware/residual_figure8_position_seed0.npz" -p dry_run:=false
+   ```
+   Simulated twins at slider 60 %, 0.15x (L2 position RMSE): PID+g 0.10 mm, PPO 1.98, MPC (feasible ref)
+   0.20, PID+ModelFF (feasible ref) 0.11, PPO residual 0.11. Real numbers will be larger (servo, latency):
+   that gap is the result, not a failure.
+3. [ ] **If a run aborts:** keep the log, retry at most once, move on. Stop the session at a WATCHDOG
+       line or any unexpected motion.
+4. [ ] No 0.4x and no wrist task at 60 % slider (the commands would sit at the cap). Step tests only if the TA asks.
+5. [ ] Back to tuck: the TA performs or supervises it, as for step 1.
 
 ## E. Before leaving the lab
 
-- [ ] Copy `~/ur7e_hw_logs/` to USB/Drive; note the slider value next to each file name.
+- [ ] Copy `~/ur7e_hw_logs/` to Drive; write the slider value (60 %) next to each file name.
 - [ ] Send the logs plus the terminal output of any aborted run.
