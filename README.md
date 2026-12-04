@@ -2,6 +2,8 @@
 
 [Published models and individual experiment setups](trained_models/README.md#experiment-documents)
 
+[RL results, integration benchmark comparison, missing experiments and three-model figure-eight replay](results/rl_summary/README.md)
+
 Shared simulation, references, controllers and metrics for the MECENG 206A project:
 a fair comparison of a learned controller against properly tuned model-based
 controllers for trajectory tracking on a UR7e, following Kunapuli et al.,
