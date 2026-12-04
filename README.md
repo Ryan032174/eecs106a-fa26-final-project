@@ -89,6 +89,8 @@ scripts/
   make_clips.py               side-by-side presentation clips via record.py
   robustness_sweep.py         one-factor-at-a-time robustness sweep (evaluation only)
   servo_limit_check.py        plant-side check: how often the servo itself hits its acceleration limit
+  summarize_checks.py         one table: each protocol check (rates, ranges, speed bound, noise) vs the frozen result
+  find_policy_dir.py          print the folder holding trained PPO policies for a setup (queue scripts)
   export_policy.py            trained PPO policy -> NumPy .npz for the lab PC (no PyTorch there)
   hw_rehearse.py              the hardware node's code path against the simulator (predictions, no-motion check)
   view_rollout.py             live MuJoCo viewer of one run: push the arm (Ctrl + right-drag) while it tracks

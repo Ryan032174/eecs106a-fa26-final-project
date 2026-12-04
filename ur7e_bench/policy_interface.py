@@ -27,6 +27,10 @@ PD_KP = np.array([1000.0, 1000.0, 1000.0, 200.0, 200.0, 200.0])      # N m / rad
 PD_KD = np.array([60.0, 60.0, 60.0, 12.0, 12.0, 12.0])               # N m s / rad
 INTERFACES = {"v1": dict(rate_hz=50.0, integral=False, obs_dim=90, output="velocity"),
               "v2": dict(rate_hz=100.0, integral=True, obs_dim=96, output="velocity"),
+              # rate check: v1 exactly (same 90 observations, no integral, same 0.2 s preview),
+              # deciding at 100 / 250 Hz instead of 50, so only the decision rate changes
+              "r100": dict(rate_hz=100.0, integral=False, obs_dim=90, output="velocity"),
+              "r250": dict(rate_hz=250.0, integral=False, obs_dim=90, output="velocity"),
               "t1": dict(rate_hz=100.0, integral=True, obs_dim=96, output="torque"),
               "t2": dict(rate_hz=100.0, integral=True, obs_dim=96, output="torque", pd_target=True)}
 

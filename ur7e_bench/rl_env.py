@@ -65,7 +65,7 @@ class URTrackingEnv(gym.Env):
                  constraint_penalty_weight: float = DEFAULT_CONSTRAINT_PENALTY,
                  reward_mode: str = "shaped", interface: str = "v1",
                  residual_base: str | None = None, residual_params: dict | None = None,
-                 residual_scale: float | None = None):
+                 residual_scale: float | None = None, feasible_ref: bool = False):
         super().__init__()
         if task not in TASKS or cost not in ("position", "pose"):
             raise ValueError("unknown task or cost")
@@ -91,6 +91,13 @@ class URTrackingEnv(gym.Env):
         # (controllers.learned.ResidualPolicyController; same object at evaluation).
         self.residual_base, self.residual_params = residual_base, dict(residual_params or {})
         self.residual_scale = residual_scale
+        # feasible_ref: the policy tracks the same speed/acceleration-feasible re-planned joint
+        # reference the "(feasible ref)" classical controllers track (observation, feedforward,
+        # joint terms of the reward, joint guard); the cost and the tool-position target stay the
+        # task path, exactly as for the classical controllers.
+        self.feasible_ref = bool(feasible_ref)
+        if self.feasible_ref and residual_base is not None:
+            raise ValueError("feasible_ref is for direct RL (the residual's base chooses its own reference)")
         if residual_base is not None and interface != "v1":
             raise ValueError("residual RL uses the v1 observation at 50 Hz decisions")
         spec = interface_spec(interface)
@@ -124,9 +131,9 @@ class URTrackingEnv(gym.Env):
             return np.nan_to_num(self.residual.features(o, self.ref), nan=0.0, posinf=0.0, neginf=0.0)
         integ = None
         if self.use_integral:   # called once per decision (reset, then each step), like act()
-            self.integ = update_integral(self.integ, o.q, o.t, self.ref, 1.0 / self.rate_hz)
+            self.integ = update_integral(self.integ, o.q, o.t, self.track, 1.0 / self.rate_hz)
             integ = self.integ
-        obs = build_obs(o.q, o.qd, o.t, self.ref, self.prev_action, integ)
+        obs = build_obs(o.q, o.qd, o.t, self.track, self.prev_action, integ)
         return np.nan_to_num(obs, nan=0.0, posinf=0.0, neginf=0.0)
 
     def reset(self, *, seed=None, options=None):
@@ -137,11 +144,15 @@ class URTrackingEnv(gym.Env):
         if speed is None:
             speed = (sample_speed(self.np_random) if self.speeds == TRAIN_SPEEDS
                      else float(self.np_random.choice(self.speeds)))
-            if self.residual_base is not None:
+            if self.residual_base is not None or self.feasible_ref:
                 speed = round(float(speed), 2)   # feasible plans are cached per reference (~1 s to plan)
         self.ref = options.get("reference")
         if self.ref is None:
             self.ref = _reference(float(speed), self.task)
+        self.track = self.ref
+        if self.feasible_ref:
+            from .controllers.factory import planned_reference
+            self.track = planned_reference(self.ref, max(self.ori_lever_m ** 2, 1e-4))
         self.plant = options.get("plant")
         if self.plant is None:
             self.plant = self._sample_plant()
@@ -150,7 +161,7 @@ class URTrackingEnv(gym.Env):
             sim_seed = int(self.np_random.integers(1 << 31))
         self.sim = UREnv(plant=self.plant, mode=self.output, sensor_noise_std=self.noise,
                          seed=sim_seed)
-        self._last_obs = self.sim.reset(self.ref.q[0])
+        self._last_obs = self.sim.reset(self.track.q[0])
         self.prev_action = np.zeros(6)
         self.integ = np.zeros(6)
         self.previous_tau = None
@@ -203,7 +214,7 @@ class URTrackingEnv(gym.Env):
             return pure_tracking_reward(None, None, None, None, None, None, None, None, 0.0, failed=True)
         d = self.sim.data
         t = self._last_obs.t
-        q_ref, qd_ref, _ = self.ref.at(t)
+        q_ref, qd_ref, _ = self.track.at(t)
         return pure_tracking_reward(d.site_xpos[self.sim._tcp], self.ref.p[self.ref.index(t)],
                                     d.qpos, q_ref, d.qvel, qd_ref, action, previous_action,
                                     count / STREAM_HZ, violation_count=min(int(violations), 12))
@@ -254,10 +265,10 @@ class URTrackingEnv(gym.Env):
                 # No servo-acceleration constraint on the torque interface (UREnv.run monitors
                 # velocity mode only); the robot's protective stop is a failure (check_failure).
                 o = self._last_obs
-                command = torque_command(a, o.t, self.ref, self._dyn, o.q, o.qd, self.pd_target)
+                command = torque_command(a, o.t, self.track, self._dyn, o.q, o.qd, self.pd_target)
                 report = None
             else:
-                command = velocity_command(a, self._last_obs.t, self.ref)
+                command = velocity_command(a, self._last_obs.t, self.track)
                 report = self.constraint_monitor.check(command, self._last_obs.qd)
             for _ in range(min(self.every, self.total_stream_steps - self.stream_steps)):
                 tau, _ = self.sim._stream_step(command)
@@ -269,7 +280,8 @@ class URTrackingEnv(gym.Env):
                 interval_cost += c if np.isfinite(c) and c < MAX_STREAM_COST else MAX_STREAM_COST
                 count += 1
                 self.stream_steps += 1
-                failure_reason = self.sim.check_failure(self.ref, c)
+                failure_reason = self.sim.check_failure(self.ref, c, True,
+                                                        self.track if self.feasible_ref else None)
                 if failure_reason:
                     break
         self.cost_sum += interval_cost

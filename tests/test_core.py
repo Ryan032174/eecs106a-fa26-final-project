@@ -1073,3 +1073,37 @@ def test_check_commit_blocks_env_files(tmp_path):
         p = tmp_path / name
         p.write_text("A=1\n")
         assert cc.check([str(p)]), name
+
+
+def test_sent_command_reaches_the_offset_observers():
+    """On hardware the session's limit can change the command: MPC and the shared limiter must
+    then predict with what was sent (notify_sent), not with their own output."""
+    from ur7e_bench.controllers.factory import make_controller
+    ref = figure_eight(speed=0.25)
+    sent = np.full(6, 0.123)
+    for name, params in (("MPC (feasible ref)", {"rate_hz": 100, "w_v": 0.1, "w_du": 1e-4, "dist_gain": 0.5,
+                                                 "vel_limit": 0.95 * np.pi}),
+                         ("PID+g", {"kp": 10.0, "ki": 1.0, "kd": 0.1, "i_limit": 0.1})):
+        ctrl = make_controller(name, params)
+        ctrl.reset(ref)
+        from ur7e_bench.env import Obs as _Obs
+        ctrl.act(_Obs(0.0, ref.q[0], np.zeros(6)), ref)
+        ctrl.notify_sent(sent)
+        if name.startswith("MPC"):
+            assert np.allclose(ctrl.inner.u_prev, sent) and ctrl.inner.vel_limit == pytest.approx(0.95 * np.pi)
+        else:
+            assert np.allclose(ctrl.limiter.u_prev, sent)
+
+
+def test_rl_env_feasible_ref_tracks_the_replanned_reference():
+    """--feasible-ref: the policy sees and is guarded against the same re-planned joint reference
+    as the '(feasible ref)' classical controllers; the cost stays on the task path."""
+    from ur7e_bench.rl_env import URTrackingEnv
+    env = URTrackingEnv(task="wrist", cost="pose", reward_mode="tracking", feasible_ref=True, seed=0)
+    obs, _ = env.reset(options={"speed": 1.0})
+    assert env.track is not env.ref and env.track.q.shape[1] == 6
+    assert np.max(np.abs(env.track.qd)) < np.max(np.abs(env.ref.qd))   # raw wrist ref is infeasible
+    obs, r, term, trunc, info = env.step(np.zeros(6))
+    assert np.all(np.isfinite(obs)) and np.isfinite(r)
+    with pytest.raises(ValueError):
+        URTrackingEnv(feasible_ref=True, residual_base="PID+ModelFF (feasible ref)", residual_params={})

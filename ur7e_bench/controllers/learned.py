@@ -185,5 +185,9 @@ def load_ppo(seed: int = 0, results_dir=None, name: str = "PPO", *,
     else:
         controller = PolicyController(model, name=name, obs_mean=vn.obs_rms.mean, obs_var=vn.obs_rms.var,
                                       clip_obs=vn.clip_obs, eps=vn.epsilon, interface=interface)
+        if config.get("feasible_ref"):   # trained on the feasible re-planned reference: track it here too
+            from .factory import FeasibleReference
+            lever = config.get("weights", {}).get("ori_lever_m", 0.0)
+            controller = FeasibleReference(controller, max(lever ** 2, 1e-4))
     controller.benchmark_config = config
     return controller

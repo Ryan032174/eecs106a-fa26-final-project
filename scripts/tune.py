@@ -46,7 +46,7 @@ import optuna
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
 from ur7e_bench.controllers.factory import FEASIBLE, make_controller  # noqa: E402
-from ur7e_bench.env import UREnv, MEASURED_JOINT_NOISE_STD  # noqa: E402
+from ur7e_bench.env import UREnv, MEASURED_JOINT_NOISE_STD, VELOCITY_CMD_LIMIT  # noqa: E402
 from ur7e_bench.constraints import CONSTRAINT_PROTOCOL, DEFAULT_CONSTRAINT_PENALTY  # noqa: E402
 from ur7e_bench.env import MAX_STREAM_COST, UNSAFE_JOINT_ERR  # noqa: E402
 from ur7e_bench.metrics import COST_PROTOCOL, episode_cost, ppo_episode_cost  # noqa: E402
@@ -178,6 +178,19 @@ def _pidg_params(tr):
                 kd=tr.suggest_float("kd", 0.0, 3.0), i_limit=tr.suggest_float("i_limit", 0.003, 3.0, log=True))
 
 
+def _pidg_params_wide(tr):
+    """PID+g with the derivative gain and integral clamp ranges widened (check that the frozen
+    optima at the old range edges, kd ~3 and i_limit ~3, were not range-limited)."""
+    return dict(kp=tr.suggest_float("kp", 0.5, 300.0, log=True), ki=tr.suggest_float("ki", 0.01, 1e4, log=True),
+                kd=tr.suggest_float("kd", 0.0, 10.0), i_limit=tr.suggest_float("i_limit", 1e-4, 10.0, log=True))
+
+
+def _modelff_params_wide(tr):
+    """PID+ModelFF with widened derivative gain and integral clamp ranges (see _pidg_params_wide)."""
+    return dict(kp=tr.suggest_float("kp", 0.5, 300.0, log=True), ki=tr.suggest_float("ki", 0.01, 1e4, log=True),
+                kd=tr.suggest_float("kd", 0.0, 10.0), i_limit=tr.suggest_float("i_limit", 1e-4, 10.0, log=True))
+
+
 def _pid_params(tr):
     """Per-joint gains, as the course's Lab 7 controller uses."""
     p = {}
@@ -245,10 +258,18 @@ def main():
                     help="MPC-constraint penalty weight; must match PPO training (default: the shared value)")
     ap.add_argument("--modelff-v2", action="store_true", help="tune per-joint anti-windup + observer-FF ModelFF")
     ap.add_argument("--rate-hz", type=float, default=None, help="override controller decision rate (Hz) during tuning")
+    ap.add_argument("--wide-ranges", action="store_true",
+                    help="velocity PID+g / PID+ModelFF: kd in [0, 10], i_limit in [1e-4, 10] (range-edge check)")
+    ap.add_argument("--vel-limit-scale", type=float, default=None,
+                    help="velocity MPC/NMPC: speed bound = this x pi in the QP (0.95 = the shared limiter's)")
     ap.add_argument("--out")
     args = ap.parse_args()
 
     spaces = dict(SPACES[args.mode])
+    if args.mode == "velocity" and args.wide_ranges:
+        for base, fn in (("PID+g", _pidg_params_wide), ("PID+ModelFF", _modelff_params_wide)):
+            spaces[base] = fn
+            spaces[base + FEASIBLE] = fn
     if args.mode == "velocity" and args.modelff_v2:
         spaces["PID+ModelFF"] = _modelff_v2_params
         spaces["PID+ModelFF" + FEASIBLE] = _modelff_v2_params
@@ -259,7 +280,8 @@ def main():
         if unknown:
             ap.error(f"unknown controller(s) {sorted(unknown)} for mode {args.mode}: {sorted(spaces)}")
         spaces = {k: v for k, v in spaces.items() if k in args.only}
-    rate_tag = "" if args.rate_hz is None else f"_{args.rate_hz:g}hz"
+    rate_tag = ("" if args.rate_hz is None else f"_{args.rate_hz:g}hz") + ("_wide" if args.wide_ranges else "") \
+        + ("" if args.vel_limit_scale is None else f"_vlim{args.vel_limit_scale:g}")
     out = pathlib.Path(args.out or ("results/tuned_gains.json" if args.mode == "torque" and not args.dr and not rate_tag
                                     else f"results/tuned_gains_{args.mode}{'_dr' if args.dr else ''}"
                                          f"{'' if args.task == 'figure8' else '_' + args.task}"
@@ -280,6 +302,7 @@ def main():
                "cost_protocol": COST_PROTOCOL, "constraint_protocol": CONSTRAINT_PROTOCOL,
                "constraint_penalty_weight": args.constraint_penalty,
                "rate_hz_override": args.rate_hz, "modelff_v2": bool(args.modelff_v2),
+               "wide_ranges": bool(args.wide_ranges), "vel_limit_scale": args.vel_limit_scale,
                "failure_policy": {"joint_error_rad": UNSAFE_JOINT_ERR, "max_stream_cost": MAX_STREAM_COST},
                "controllers": {}}
     if not args.dr:
@@ -288,7 +311,7 @@ def main():
     # same settings resumes from it (long runs survive interruptions).
     partial = out.with_name(out.stem + ".partial.json")
     keys = ("task", "cost", "mode", "dr_conditions", "protocol", "sensor_noise_std", "cost_protocol",
-            "constraint_penalty_weight", "rate_hz_override", "modelff_v2")
+            "constraint_penalty_weight", "rate_hz_override", "modelff_v2", "wide_ranges", "vel_limit_scale")
     if partial.exists():
         prev = json.loads(partial.read_text())
         if all(prev.get(k) == results[k] for k in keys):
@@ -315,6 +338,8 @@ def main():
                 extra.update({"anti_windup": True, "ki_in_vel_units": True})
             if args.rate_hz is not None:
                 extra["rate_hz"] = float(args.rate_hz)
+            if args.vel_limit_scale is not None and name.replace(FEASIBLE, "") in ("MPC", "NMPC"):
+                extra["vel_limit"] = float(args.vel_limit_scale) * VELOCITY_CMD_LIMIT
 
             def build(trial):
                 return make_controller(name, {**make(trial), **extra}, mode=args.mode)
@@ -398,9 +423,10 @@ def main():
     if args.only and out.exists():
         # Re-tuning a subset: keep the other controllers' results in the file.
         old = json.loads(out.read_text())
-        defaults = {"task": "figure8", "cost": "position", "rate_hz_override": None, "modelff_v2": False}
+        defaults = {"task": "figure8", "cost": "position", "rate_hz_override": None, "modelff_v2": False,
+                    "wide_ranges": False, "vel_limit_scale": None}
         for k in ("task", "cost", "mode", "dr_conditions", "protocol", "cost_protocol", "constraint_penalty_weight",
-                  "rate_hz_override", "modelff_v2"):
+                  "rate_hz_override", "modelff_v2", "wide_ranges", "vel_limit_scale"):
             if old.get(k, defaults.get(k)) != results[k]:
                 raise SystemExit(f"{out} was made with {k}={old.get(k)}, not {results[k]}; use --out")
         old["controllers"].update(results["controllers"])

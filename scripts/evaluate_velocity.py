@@ -85,12 +85,26 @@ def main():
     ap.add_argument("--sac-dir", type=pathlib.Path, default=ROOT / "sac/models/frozen")
     ap.add_argument("--sac-experimental", action="store_true",
                     help="diagnostic scoring only: allow pre-integration tracking-v3 checkpoints")
+    ap.add_argument("--only", nargs="*", metavar="NAME",
+                    help="classical controllers to evaluate (default: all in the gains file); --only with no "
+                         "names evaluates only the --ppo/--residual/--sac policies (needs --out-dir)")
+    ap.add_argument("--plants", type=int, default=HELDOUT_PLANTS,
+                    help=f"held-out plants (default {HELDOUT_PLANTS}, the frozen tables; the first {HELDOUT_PLANTS} "
+                         "of a larger draw are the same plants). More plants need --out-dir")
+    ap.add_argument("--noise-seed-offset", type=int, default=0,
+                    help="sensor-noise seed of plant i = offset + i. 0 (frozen results) reuses the noise draws "
+                         "of tuning conditions 0-3; a large offset (e.g. 100000) gives independent noise")
     ap.add_argument("--out-dir", type=pathlib.Path, default=None,
                     help="output folder (default results/, the frozen benchmark filenames; required with --gains)")
     args = ap.parse_args()
+    if args.plants != HELDOUT_PLANTS and args.out_dir is None:
+        raise SystemExit("--plants: also pass --out-dir (the frozen tables use 4 plants)")
+    if args.noise_seed_offset and args.out_dir is None:
+        raise SystemExit("--noise-seed-offset: also pass --out-dir (the frozen tables use offset 0)")
     if args.gains and args.out_dir is None:
         raise SystemExit("--gains: also pass --out-dir, so the frozen results/metrics_*.csv are not overwritten "
                          "with this file's controllers only")
+    out_given = args.out_dir is not None
     args.out_dir = args.out_dir or ROOT / "results"
 
     def rel(p):
@@ -118,6 +132,13 @@ def main():
         raise SystemExit(f"{gains_path.name} was tuned before the shared cost protocol {COST_PROTOCOL}: re-tune")
     weight = tuned["constraint_penalty_weight"]
     lever = 0.1 if args.cost == "pose" else 0.0
+    if args.only is not None:
+        if not out_given:
+            raise SystemExit("--only: also pass --out-dir (a partial table must not replace the frozen one)")
+        unknown = set(args.only) - set(tuned["controllers"])
+        if unknown:
+            raise SystemExit(f"--only: {sorted(unknown)} not in {gains_path.name}")
+        tuned["controllers"] = {k: v for k, v in tuned["controllers"].items() if k in args.only}
     policies = {}
     if args.ppo:
         from ur7e_bench.controllers.learned import load_ppo
@@ -166,7 +187,7 @@ def main():
 
     rng = np.random.default_rng(HELDOUT_SEED)
     scenarios = {
-        "held-out randomized plants": [sample_plant(rng) for _ in range(HELDOUT_PLANTS)],
+        "held-out randomized plants": [sample_plant(rng) for _ in range(args.plants)],
         f"unmodeled +{OOD_PAYLOAD_KG:g} kg payload (out of distribution)":
             [PlantParams(extra_payload_kg=OOD_PAYLOAD_KG)],
     }
@@ -180,7 +201,8 @@ def main():
                 for run in runs:
                     vals = []
                     for i, plant in enumerate(plants):
-                        env = UREnv(plant=plant, mode=args.mode, sensor_noise_std=SENSOR_NOISE, seed=i)
+                        env = UREnv(plant=plant, mode=args.mode, sensor_noise_std=SENSOR_NOISE,
+                                    seed=args.noise_seed_offset + i)
                         ctrl = make(name, run)
                         r = env.run(ctrl, refs[s], ori_lever_m=lever)
                         m = tracking_metrics(r)
@@ -224,7 +246,8 @@ def main():
                                                benchmark_profile=pol.benchmark_config.get("benchmark_profile"),
                                                experimental_reward=pol.benchmark_config.get("reward_profile"))
                                  for sd, pol in sacs.items()},
-                heldout_seed=HELDOUT_SEED, heldout_plants=HELDOUT_PLANTS, speeds=SPEEDS,
+                heldout_seed=HELDOUT_SEED, heldout_plants=args.plants, speeds=SPEEDS,
+                noise_seed_offset=args.noise_seed_offset,
                 sensor_noise_std=SENSOR_NOISE, ood_payload_kg=OOD_PAYLOAD_KG, episodes=len(rows),
                 failed_episodes=sum(r["failed"] for r in rows))
     (out / f"evaluation_{args.mode}{sfx}.json").write_text(json.dumps(meta, indent=2))
@@ -241,10 +264,12 @@ def main():
                 lo = min(over)
                 below = [s for s in SPEEDS if s < lo]
                 ax.axvspan((lo + max(below)) / 2 if below else 0.15, 1.1, color=GRID, alpha=0.5, lw=0)
+            has_data = False
             for name in tuned["controllers"]:
                 v = np.array([series[(scen, name, s)][:, row] for s in SPEEDS])
                 stop = np.isnan(v).any(axis=1)             # a seed/plant was protective-stopped
                 med = np.where(stop, np.nan, np.median(v, axis=1))
+                has_data = has_data or bool(np.any(np.isfinite(med) & (med > 0)))
                 c = color(name)
                 feas = name.endswith("(feasible ref)")
                 ax.plot(SPEEDS, med, "--o" if feas else "-o", color=c, lw=2, ms=8,
@@ -262,7 +287,7 @@ def main():
             ax.set_ylabel(ylabels[row])
             ax.set_xticks(SPEEDS)
             ax.set_xlim(0.15, 1.1)
-            if args.task == "wrist":
+            if args.task == "wrist" and has_data:      # log axis needs at least one completed run
                 ax.set_yscale("log")
             else:
                 ax.set_ylim(bottom=0)

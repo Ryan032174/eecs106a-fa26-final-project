@@ -23,6 +23,9 @@ echo "== 2. rebuild the node ($WS)"
 source "$WS/install/setup.bash"
 python3 -c "import pid_gravity_control.build as b, sys; sys.exit(0 if hasattr(b, 'branch_offsets') else 1)"
 check $? "installed node is the current version (start-pose check, joint-turn offsets)"
+python3 -c "import inspect, sys, pid_gravity_control.hardware_node as h, pid_gravity_control.session as s; \
+sys.exit(0 if '_watchdog' in inspect.getsource(h) and 'notify_sent' in inspect.getsource(s) else 1)"
+check $? "installed node has the Dec 3 safety layer (watchdog, NaN guards, observer feedback)"
 
 echo "== 3. policy files"
 for f in hardware/ppo_tracking_figure8_position_seed0.npz hardware/residual_figure8_position_seed0.npz; do

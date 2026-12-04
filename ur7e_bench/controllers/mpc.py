@@ -116,6 +116,11 @@ class VelocityMPC(Controller):
                           eps_abs=1e-6, eps_rel=1e-6, max_iter=4000)
         self.fail_count = 0
 
+    def notify_sent(self, u):
+        """The command actually sent (after an outside limiter, e.g. the hardware session):
+        the offset observer must predict with it, not with this controller's own output."""
+        self.u_prev = np.asarray(u, dtype=float).copy()
+
     def _update_offset(self, q, v):
         """One-step-ahead velocity prediction error -> input-offset estimate."""
         if self.offset_free and self.x_prev is not None:

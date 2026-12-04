@@ -196,3 +196,63 @@ def test_dry_run_from_far_still_logs(tmp_path, monkeypatch):
     node, switches, logs = _run(tmp_path, monkeypatch, q_start=far, dry_run=True)
     assert switches == [] and STATE["moves"] == [] and len(logs) == 1
     assert any("staged move" in line for line in node.get_logger().lines)
+
+
+def test_watchdog_zeros_the_arm_when_the_loop_stalls(tmp_path, monkeypatch):
+    """A stalled control loop (solver, GC, hung process) must not leave the last velocity running."""
+    _install_stubs()
+    import pid_gravity_control.session as session
+    real_step, calls = session.HardwareSession.step, {"n": 0}
+
+    def stalling_step(self, *a, **k):
+        calls["n"] += 1
+        if calls["n"] == 60:
+            time.sleep(0.2)            # 20 periods with no command published
+        return real_step(self, *a, **k)
+    monkeypatch.setattr(session.HardwareSession, "step", stalling_step)
+    node, switches, logs = _run(tmp_path, monkeypatch, dry_run=False)
+    lines = node.get_logger().lines
+    assert any("WATCHDOG" in line for line in lines), lines
+    assert any("ABORT" in line and "watchdog" in line for line in lines), lines
+    assert np.allclose(STATE["cmd"], 0)                       # ended on zeros
+
+
+def test_non_finite_command_aborts_and_never_reaches_the_arm(tmp_path, monkeypatch):
+    _install_stubs()
+    import pid_gravity_control.session as session
+    real_step, calls = session.HardwareSession.step, {"n": 0}
+    sent = []
+
+    def nan_step(self, *a, **k):
+        calls["n"] += 1
+        u = real_step(self, *a, **k)
+        return np.full(6, np.nan) if calls["n"] == 40 else u
+    monkeypatch.setattr(session.HardwareSession, "step", nan_step)
+    node, switches, logs = _run(tmp_path, monkeypatch, dry_run=False)
+    lines = node.get_logger().lines
+    assert any("ABORT" in line and "non-finite" in line for line in lines), lines
+    assert np.all(np.isfinite(STATE["cmd"])) and np.allclose(STATE["cmd"], 0)
+
+
+def test_ctrl_c_during_the_start_move_cancels_the_trajectory(tmp_path, monkeypatch):
+    _install_stubs()
+    sys.modules.pop("pid_gravity_control.hardware_node", None)
+    import pid_gravity_control.hardware_node as hn
+    OVERRIDES.clear()
+    OVERRIDES.update(bench_root=BENCH_ROOT, log_dir=str(tmp_path), dry_run=False)
+    node = hn.HardwareNode()
+    cancelled = []
+    handle = types.SimpleNamespace(accepted=True, get_result_async=lambda: "result-future",
+                                   cancel_goal_async=lambda: cancelled.append(True))
+    node.traj_client = types.SimpleNamespace(wait_for_server=lambda timeout_sec: True,
+                                             send_goal_async=lambda goal: "goal-future")
+    monkeypatch.setattr(node, "wait_for_joint_states", lambda: HOME_Q + 0.2)
+
+    def wait(future, timeout):
+        if future == "goal-future":
+            return handle
+        raise KeyboardInterrupt            # Ctrl-C while the arm is moving to the start
+    monkeypatch.setattr(node, "_wait", wait)
+    with pytest.raises(KeyboardInterrupt):
+        node.move_to(HOME_Q)
+    assert cancelled == [True] and node._traj_handle is None

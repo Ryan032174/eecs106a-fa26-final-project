@@ -1,5 +1,7 @@
 # Hardware kit: running the benchmark controllers on the lab UR7e
 
+**For a session, follow the one-page checklist `docs/LAB_SESSION_PLAN.md`;** this file has the background.
+
 Goal: the same controllers as the simulation benchmark, on the real arm, through the
 same node and safety layer, compared against the simulator's prediction for the
 same run. Minimum useful result: one classical controller and PPO on the slow

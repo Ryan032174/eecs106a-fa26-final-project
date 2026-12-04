@@ -32,13 +32,14 @@ from ur7e_bench.constraints import DEFAULT_CONSTRAINT_PENALTY
 
 def make_env(rank: int, seed: int, task="figure8", cost="position",
              constraint_penalty_weight=DEFAULT_CONSTRAINT_PENALTY, reward_mode="shaped", interface="v1",
-             residual_base=None, residual_params=None, residual_scale=None):
+             residual_base=None, residual_params=None, residual_scale=None, feasible_ref=False):
     def _init():
         from ur7e_bench.rl_env import URTrackingEnv
         return URTrackingEnv(seed=seed * 1000 + rank, task=task, cost=cost,
                              constraint_penalty_weight=constraint_penalty_weight, reward_mode=reward_mode,
                              interface=interface, residual_base=residual_base,
-                             residual_params=residual_params, residual_scale=residual_scale)
+                             residual_params=residual_params, residual_scale=residual_scale,
+                             feasible_ref=feasible_ref)
     return _init
 
 
@@ -66,7 +67,7 @@ def parse_args(argv=None):
                          "objective) or 'tracking' (tracking_reward.pure_tracking_reward); checkpoints are selected on the exact objective either way")
     ap.add_argument("--constraint-penalty", type=float, default=DEFAULT_CONSTRAINT_PENALTY,
                     help="negative reward per violating joint/constraint per 20 ms (0 disables)")
-    ap.add_argument("--interface", choices=("v1", "v2", "t1", "t2"), default="v1",
+    ap.add_argument("--interface", choices=("v1", "v2", "r100", "r250", "t1", "t2"), default="v1",
                     help="policy interface: v1 = original 90 obs at 50 Hz; v2 = + integral-of-error "
                          "features at 100 Hz decisions; t1 = v2 on the TORQUE interface (torque "
                          "correction on the reference's inverse-dynamics feedforward); t2 = torque "
@@ -83,6 +84,9 @@ def parse_args(argv=None):
                          "for --task/--cost (tuning seed = training seed mod number of tuning seeds)")
     ap.add_argument("--residual-scale", type=float, default=None,
                     help="residual correction, rad/s per unit action (default learned.RESIDUAL_SCALE = 0.05)")
+    ap.add_argument("--feasible-ref", action="store_true",
+                    help="track the speed/acceleration-feasible re-planned joint reference, as the "
+                         "'(feasible ref)' classical controllers do (evaluated as 'PPO (feasible ref)')")
     ap.add_argument("--check-only", action="store_true", help="check dependencies and reference rollouts; do not train")
     args = ap.parse_args(argv)
     for key in ("steps", "envs", "rollout_steps", "batch_size", "eval_every",
@@ -185,8 +189,11 @@ def experiment_config(args, seed):
     # model._generated_*.xml are temporary files that parallel tuning jobs create and delete
     paths = [p for p in paths if not p.name.startswith("_generated")]
     ppo = dict(n_steps=args.rollout_steps, batch_size=args.batch_size, learning_rate=3e-4,
-               # shaped: 0.98 per 20 ms decision (~1 s horizon); v2 decides every 10 ms -> 0.99
-               gamma=(0.98 if spec["rate_hz"] <= 50 else 0.99) if args.reward in ("shaped", "tracking") else 1.0, gae_lambda=0.95, ent_coef=0.0,
+               # shaped/tracking: 0.98 per 20 ms decision (~1 s horizon). Faster interfaces scale gamma and
+               # GAE lambda per decision so both cover the same time as at 50 Hz (100 Hz: 0.98995, 0.9747;
+               # earlier v2 runs used 0.99 and 0.95, recorded in their checkpoint config)
+               gamma=(0.98 ** (50.0 / max(spec["rate_hz"], 50.0))) if args.reward in ("shaped", "tracking") else 1.0,
+               gae_lambda=0.95 ** (50.0 / max(spec["rate_hz"], 50.0)), ent_coef=0.0,
                clip_range=0.2, target_kl=0.02,
                n_epochs=10, vf_coef=0.5, max_grad_norm=0.5, normalize_advantage=True,
                policy_kwargs=dict(net_arch=dict(pi=[256, 256], vf=[256, 256]), log_std_init=args.log_std_init))
@@ -205,6 +212,7 @@ def experiment_config(args, seed):
         trajectory_config=CIRCLE_CONFIG if args.task == "circle" else {"task": args.task},
         requested_transitions=args.steps, envs=args.envs, environment_seeds=[seed * 1000 + i for i in range(args.envs)],
         policy_interface=args.interface, lr_schedule=args.lr_schedule, log_std_init=args.log_std_init,
+        feasible_ref=bool(args.feasible_ref),
         rate_hz=spec["rate_hz"], stream_hz=STREAM_HZ, physics_dt=PHYSICS_DT,
         observation_dim=spec["obs_dim"],
         observation_order=["q_ref-q", "qd_ref-qd", "q", "qd", "future_q-q", "previous_action"]
@@ -306,6 +314,9 @@ def make_callback(prefix, vecnorm, config, conditions, reference_factory=None):
                                                 self.model, scale=config["residual_scale"], **stats)
             else:
                 ctrl = PolicyController(self.model, interface=config.get("policy_interface", "v1"), **stats)
+                if config.get("feasible_ref"):
+                    from ur7e_bench.controllers.factory import FeasibleReference
+                    ctrl = FeasibleReference(ctrl, max(config["weights"]["ori_lever_m"] ** 2, 1e-4))
             rows = []
             for env, ref, noise_seed in validation:
                 env.rng = np.random.default_rng(noise_seed)
@@ -410,7 +421,7 @@ def train(args, seed):
         encoding="utf-8")
     venv = VecMonitor(SubprocVecEnv([make_env(i, seed, args.task, args.cost, args.constraint_penalty, args.reward,
                                               args.interface, args.residual_base, config["residual_base_params"],
-                                              config["residual_scale"])
+                                              config["residual_scale"], args.feasible_ref)
                                     for i in range(args.envs)]),
                       filename=str(prefix.with_name(prefix.name + "_monitor.csv")),
                       info_keywords=("episode_cost", "training_episode_cost", "ppo_episode_cost", "failed"))
@@ -459,7 +470,7 @@ def preflight(args):
                             sensor_noise_std=0, constraint_penalty_weight=args.constraint_penalty,
                             reward_mode="exact", interface=args.interface,
                             residual_base=args.residual_base, residual_params=residual_gains(args, 0)[0],
-                            residual_scale=args.residual_scale)
+                            residual_scale=args.residual_scale, feasible_ref=args.feasible_ref)
         dim = env.observation_space.shape[0]
         obs, _ = env.reset(seed=0, options={"speed": speed})
         total_reward = 0.0

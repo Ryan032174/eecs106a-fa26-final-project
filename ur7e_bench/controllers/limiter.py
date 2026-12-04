@@ -57,6 +57,10 @@ class ServoLimiter:
         self.u_prev = u.copy()
         return u
 
+    def notify_sent(self, u):
+        """Command actually sent after an outside limiter (hardware session): observe that one."""
+        self.u_prev = np.asarray(u, dtype=float).copy()
+
 
 class Limited(Controller):
     """Wraps a velocity controller with the shared ServoLimiter (same name, same gains)."""
@@ -88,3 +92,8 @@ class Limited(Controller):
 
     def act(self, obs, ref):
         return self.limiter.apply(self.inner.act(obs, ref), obs.qd)
+
+    def notify_sent(self, u):
+        self.limiter.notify_sent(u)
+        if hasattr(self.inner, "notify_sent"):
+            self.inner.notify_sent(u)

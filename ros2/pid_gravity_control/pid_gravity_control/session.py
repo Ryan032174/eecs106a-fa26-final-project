@@ -87,7 +87,8 @@ class HardwareSession:
                 raise AbortRun(f"control loop late too often (last dt {1e3 * dt:.1f} ms)")
 
         c = 0.0
-        if self.k % self.every == 0:
+        decided = self.k % self.every == 0
+        if decided:
             t0 = _time.perf_counter()
             raw = np.asarray(self.ctrl.act(Obs(t, q, qd), self.ref), dtype=float)
             c = _time.perf_counter() - t0
@@ -97,6 +98,10 @@ class HardwareSession:
         self.k += 1
         u = self.limit(self.raw, min(dt, 2.5 * self.period))
         self.prev = u.copy()
+        if decided and hasattr(self.ctrl, "notify_sent"):
+            # the controller's offset observer (MPC, shared limiter) must predict with the command
+            # the arm actually got, not its own output, when this session's limit changed it
+            self.ctrl.notify_sent(u)
         for key, val in (("t", t), ("dt", dt), ("q", q), ("qd", qd), ("q_ref", q_ref),
                          ("cmd", u), ("raw", self.raw.copy()), ("compute_s", c)):
             self.log[key].append(val)
