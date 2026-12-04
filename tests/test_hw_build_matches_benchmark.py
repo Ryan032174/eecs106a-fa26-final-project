@@ -64,6 +64,28 @@ def test_branch_offsets_remove_whole_turns_only():
     assert not off.any() and dist == pytest.approx(np.pi - 0.02)
 
 
+def test_branch_offsets_at_the_lab_tuck_pose():
+    """Dec 3, r2d2: at the tuck pose the elbow is about pi from HOME_Q's elbow, round() flipped it
+    by -1 turn and the dry run aborted with 'joint outside the allowed box'. Only the base is on
+    another branch there; the elbow (+-pi on the UR) and wrist 2 (about pi away) stay as read."""
+    from pid_gravity_control.build import branch_offsets
+    from pid_gravity_control.session import JOINT_HIGH, JOINT_LOW
+    home = np.array([-np.pi / 2, -np.pi / 2, np.pi / 2, -np.pi / 2, -np.pi / 2, 0.0])
+    tuck = np.array([4.73, -1.84, -1.43, -1.40, 1.58, -3.13])      # lab tuck (Nov 29 logs)
+    for elbow in (-1.43, home[2] - np.pi + 0.01, home[2] - np.pi - 0.01, -np.pi + 0.01):   # all within +-pi
+        q = tuck.copy()
+        q[2] = elbow
+        off, _ = branch_offsets(q, home)
+        np.testing.assert_allclose(off, [2 * np.pi, 0, 0, 0, 0, 0])
+        assert np.all(q - off >= JOINT_LOW) and np.all(q - off <= JOINT_HIGH)
+    off, _ = branch_offsets(home + [0, 2 * np.pi, -0.1, 0, 0, 0], home)    # elbow never shifted
+    np.testing.assert_allclose(off, [0, 2 * np.pi, 0, 0, 0, 0])
+    q = home.copy()
+    q[2] += 2 * np.pi - 0.05            # even a near-whole-turn elbow reading is left alone
+    off, _ = branch_offsets(q, home)
+    assert off[2] == 0.0
+
+
 @pytest.mark.parametrize("name", ["MPC", "NMPC"])
 def test_plain_mpc_is_blocked_on_the_node(name):
     with pytest.raises(ValueError, match="feasible ref"):

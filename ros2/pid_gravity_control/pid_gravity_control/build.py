@@ -15,6 +15,10 @@ POLICY_NAMES = ("PPO", "PPO residual")
 TWO_PI = 2.0 * np.pi
 
 
+NO_WRAP_JOINTS = [2]        # elbow: limited to +-pi on the UR, never on another branch
+WRAP_SNAP = np.pi / 2       # only shift a joint by whole turns if it then lies within this of the start
+
+
 def branch_offsets(q_meas, q_start):
     """Whole turns (2*pi*k per joint) between the measured joint angles and the reference start.
 
@@ -23,11 +27,17 @@ def branch_offsets(q_meas, q_start):
     move-to-start target), so every controller, including PPO and PPO residual (which observe
     absolute joint angles), sees exactly the numbers it saw in simulation, and the base never
     unwinds. Returns (offsets, max |remaining distance| to the start after removing them).
-    The rounding is only unambiguous when the remaining distance is well under pi; the node
-    therefore refuses live runs unless the arm is already near the start.
+    A joint gets a whole-turn offset only when that leaves it within WRAP_SNAP rad of the start:
+    near pi away (e.g. the elbow and wrist 2 at the lab tuck pose) the rounding is ambiguous and
+    the reading is left as it is. The elbow never gets one: on the UR it cannot turn past +-pi,
+    so it is never on another branch. The node refuses live runs unless the arm is already near
+    the start, so the remaining distance there is small either way.
     """
     q_meas, q_start = np.asarray(q_meas, float), np.asarray(q_start, float)
-    offsets = TWO_PI * np.round((q_meas - q_start) / TWO_PI)
+    k = np.round((q_meas - q_start) / TWO_PI)
+    k[NO_WRAP_JOINTS] = 0.0
+    k[np.abs(q_meas - TWO_PI * k - q_start) > WRAP_SNAP] = 0.0
+    offsets = TWO_PI * k
     return offsets, float(np.max(np.abs(q_meas - offsets - q_start)))
 
 
