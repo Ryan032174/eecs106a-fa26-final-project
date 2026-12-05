@@ -1,0 +1,17 @@
+{
+ "note": "Hardware diagnostic variant (Dec 4): PID+g seed 0 from results/tuned_gains_velocity_dr.json with the integral gain divided by 4. Not a tuned result; used only to test whether the 40 % slider limit cycle on the real UR7e comes from the integral action.",
+ "source": "results/tuned_gains_velocity_dr.json",
+ "controllers": {
+  "PID+g": [
+   {
+    "seed": 0,
+    "best_params": {
+     "kp": 51.2542800030758,
+     "ki": 415.389227026862,
+     "kd": 1.8324160931158109,
+     "i_limit": 1.0794362200705245
+    }
+   }
+  ]
+ }
+}

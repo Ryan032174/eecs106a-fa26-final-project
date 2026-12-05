@@ -24,6 +24,7 @@ setup(
     entry_points={
         'console_scripts': [
             'hardware_node = pid_gravity_control.hardware_node:main',
+            'step_test = pid_gravity_control.step_test:main',
         ],
     },
 )
