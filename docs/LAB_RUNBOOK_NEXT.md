@@ -1,5 +1,8 @@
 # UR7e lab runbook: next session (servo step tests + PPO, MPC, PID+g with less integral)
 
+> Done on Dec 4 evening (results in the Dec 4 logs). Kept for reference; the next session is
+> `docs/LAB_GUIDE_NEXT.md`.
+
 About 45 minutes of robot time on r2d2. Figure-8 only. Arm motion only with the TA's OK and someone's
 hand on the E-stop. Write the slider value and speed next to every run.
 

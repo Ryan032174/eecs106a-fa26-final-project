@@ -1,0 +1,17 @@
+{
+ "note": "Hardware diagnostic variant (Dec 5): PID+g seed 0 from results/tuned_gains_velocity_dr.json with the integral gain divided by 4 and the derivative gain divided by 2. Not a tuned result; used only to test whether the buzz of the ki/4 variant on the real UR7e comes from the derivative action.",
+ "source": "results/tuned_gains_velocity_dr.json",
+ "controllers": {
+  "PID+g": [
+   {
+    "seed": 0,
+    "best_params": {
+     "kp": 51.2542800030758,
+     "ki": 415.389227026862,
+     "kd": 0.9162080465579054,
+     "i_limit": 1.0794362200705245
+    }
+   }
+  ]
+ }
+}
