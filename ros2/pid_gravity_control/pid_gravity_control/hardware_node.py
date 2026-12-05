@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import json
 import os
+import signal
 import subprocess
 import sys
 import threading
@@ -57,6 +58,7 @@ JOINT_NAMES = [
 ]
 DEFAULT_CONTROLLER = "scaled_joint_trajectory_controller"
 DEFAULT_BENCH_ROOT = os.environ.get("UR7E_BENCH_ROOT", str(Path.home() / "eecs106a-fa26-final-project"))
+STOP_SIGNALS = ("SIGINT", "SIGTERM", "SIGHUP")
 
 
 def import_bench(root: str):
@@ -66,6 +68,33 @@ def import_bench(root: str):
         raise RuntimeError(f"ur7e_bench not found under {root}; set -p bench_root:=<repo> or UR7E_BENCH_ROOT")
     if root not in sys.path:
         sys.path.insert(0, root)
+    try:
+        import scipy.linalg  # noqa: F401  (controllers need it; fails when NumPy 2 shadows the lab's NumPy 1)
+    except Exception as exc:  # noqa: BLE001
+        import numpy
+        raise RuntimeError(f"SciPy does not import ({exc}); NumPy {numpy.__version__} from {numpy.__file__}. "
+                           "If that NumPy is 2.x under ~/.local: python3 -m pip uninstall -y numpy") from exc
+
+
+def install_stop_signals(logger) -> None:
+    """Ctrl-C (SIGINT), kill (SIGTERM) and closing the terminal (SIGHUP) all stop the node the same way:
+    KeyboardInterrupt in the main thread, so the usual zeros / save / switch-back cleanup runs. Only the
+    first signal interrupts; later ones are ignored so they cannot cut that cleanup short.
+    Ctrl-Z (SIGTSTP) is ignored: a suspended process freezes the loop and the watchdog together while
+    forward_velocity_controller keeps applying the last command."""
+    state = {"stopping": False}
+
+    def stop(signum, frame):
+        if state["stopping"]:
+            return
+        state["stopping"] = True
+        raise KeyboardInterrupt(signal.Signals(signum).name)
+
+    for name in STOP_SIGNALS:
+        if hasattr(signal, name):
+            signal.signal(getattr(signal, name), stop)
+    if hasattr(signal, "SIGTSTP"):
+        signal.signal(signal.SIGTSTP, lambda signum, frame: logger.warn("Ctrl-Z ignored; use Ctrl-C to stop"))
 
 
 def switch_controllers(activate: str, deactivate: str, logger) -> bool:
@@ -284,9 +313,9 @@ class HardwareNode(Node):
 
         if not self.dry_run:
             self.move_to(ref.q[0] + self.q_offset)
+            self.switched = True     # before the call: an interrupted switch may still have happened
             if not switch_controllers(self.streaming_controller, DEFAULT_CONTROLLER, log):
                 raise RuntimeError("could not activate the streaming controller")
-            self.switched = True
 
         period = 1.0 / self.rate_hz
         t0 = t_prev = next_tick = time.perf_counter()
@@ -344,16 +373,22 @@ class HardwareNode(Node):
         log.info(f"loop dt median {np.median(dts):.2f} ms, p99 {np.percentile(dts, 99):.2f} ms")
 
 
-def main(args=None) -> None:
+def run_main(node_cls, args=None) -> None:
+    """Shared entry point of hardware_node and step_test: on any exit (end of run, error, Ctrl-C, kill,
+    closed terminal) cancel a start move, send zeros, switch controllers back and stop the executor
+    thread before shutting ROS down (a still-spinning executor thread at exit aborts the process with
+    "terminate called ...")."""
     rclpy.init(args=args, signal_handler_options=SignalHandlerOptions.NO)
-    node = HardwareNode()
+    node = node_cls()
+    install_stop_signals(node.get_logger())
     executor = MultiThreadedExecutor()
     executor.add_node(node)
-    threading.Thread(target=executor.spin, daemon=True).start()
+    spin_thread = threading.Thread(target=executor.spin, daemon=True)
+    spin_thread.start()
     try:
         node.run()
-    except KeyboardInterrupt:
-        node.get_logger().info("Interrupted by user")
+    except KeyboardInterrupt as exc:
+        node.get_logger().info(f"Interrupted ({exc or 'SIGINT'})")
     except Exception as exc:  # noqa: BLE001
         node.get_logger().error(f"{type(exc).__name__}: {exc}")
     finally:
@@ -363,8 +398,13 @@ def main(args=None) -> None:
         if node.switched:
             switch_controllers(DEFAULT_CONTROLLER, node.streaming_controller, node.get_logger())
         executor.shutdown()
+        spin_thread.join(timeout=2.0)
         node.destroy_node()
         rclpy.shutdown()
+
+
+def main(args=None) -> None:
+    run_main(HardwareNode, args)
 
 
 if __name__ == "__main__":

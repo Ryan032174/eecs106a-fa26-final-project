@@ -31,6 +31,13 @@ check $? "installed node is the current version (start-pose check, joint-turn of
 python3 -c "import inspect, sys, pid_gravity_control.hardware_node as h, pid_gravity_control.session as s; \
 sys.exit(0 if 'watchdog_s' in inspect.getsource(h) and 'notify_sent' in inspect.getsource(s) else 1)"
 check $? "installed node has the Dec 3 safety layer (watchdog, NaN guards, observer feedback)"
+python3 -c "import inspect, sys, pid_gravity_control.hardware_node as h; \
+sys.exit(0 if 'install_stop_signals' in inspect.getsource(h) else 1)"
+check $? "installed node stops cleanly on kill / closed terminal and ignores Ctrl-Z (Dec 5)"
+# NumPy 2 in ~/.local shadows the lab's NumPy 1 and breaks the system SciPy (r2d2, Dec 4)
+python3 -c "import os, sys, numpy, scipy.linalg, scipy.optimize; print('  numpy', numpy.__version__, 'from', numpy.__file__); \
+sys.exit(1 if numpy.__version__[0] >= '2' and numpy.__file__.startswith(os.path.expanduser('~')) else 0)"
+check $? "SciPy imports and no NumPy 2 in your home folder (if not: python3 -m pip uninstall -y numpy, then rerun this script)"
 
 echo "== 3. policy files"
 for f in hardware/ppo_tracking_figure8_position_seed0.npz hardware/residual_figure8_position_seed0.npz; do

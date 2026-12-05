@@ -13,16 +13,13 @@ Run it from the start pose, with the TA's OK and someone on the E-stop, like eve
 """
 from __future__ import annotations
 
-import threading
 import time
 from datetime import datetime
 
 import numpy as np
 import rclpy
-from rclpy.executors import MultiThreadedExecutor
-from rclpy.signals import SignalHandlerOptions
 
-from pid_gravity_control.hardware_node import DEFAULT_CONTROLLER, HardwareNode, switch_controllers
+from pid_gravity_control.hardware_node import DEFAULT_CONTROLLER, HardwareNode, run_main, switch_controllers
 from pid_gravity_control.session import AbortRun
 
 MAX_AMP = 0.1          # rad/s, before the slider
@@ -62,9 +59,9 @@ class StepTestNode(HardwareNode):
         log.info(f"step test: joint {self.step_joint}, +-{self.step_amp} rad/s, {profile_length():.1f} s, "
                  f"slider {self.slider}, dry_run={self.dry_run}")
         if not self.dry_run:
+            self.switched = True     # before the call: an interrupted switch may still have happened
             if not switch_controllers(self.streaming_controller, DEFAULT_CONTROLLER, log):
                 raise RuntimeError("could not activate the streaming controller")
-            self.switched = True
 
         period = 1.0 / self.rate_hz
         rows = []
@@ -118,25 +115,7 @@ class StepTestNode(HardwareNode):
 
 
 def main(args=None) -> None:
-    rclpy.init(args=args, signal_handler_options=SignalHandlerOptions.NO)
-    node = StepTestNode()
-    executor = MultiThreadedExecutor()
-    executor.add_node(node)
-    threading.Thread(target=executor.spin, daemon=True).start()
-    try:
-        node.run()
-    except KeyboardInterrupt:
-        node.get_logger().info("Interrupted by user")
-    except Exception as exc:  # noqa: BLE001
-        node.get_logger().error(f"{type(exc).__name__}: {exc}")
-    finally:
-        node._streaming = False
-        node.send_zero()
-        if node.switched:
-            switch_controllers(DEFAULT_CONTROLLER, node.streaming_controller, node.get_logger())
-        executor.shutdown()
-        node.destroy_node()
-        rclpy.shutdown()
+    run_main(StepTestNode, args)
 
 
 if __name__ == "__main__":
