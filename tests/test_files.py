@@ -65,6 +65,8 @@ FILES = {
     "scripts/make_clips.py": ("Render the presentation", ["main"]),
     "scripts/export_policy.py": ("Export a trained PPO policy to a NumPy .npz", ["main", "actor_layers"]),
     "scripts/hw_rehearse.py": ("Rehearse a hardware run in simulation", ["main", "rehearse"]),
+    "scripts/tuck_home_view.py": ("Tuck vs HOME view: the figure-8 around HOME_Q and around the tuck pose", ["main", "run_both"]),
+    "scripts/tuck_demo.py": ("Tuck demo: MPC, PID+g and PPO tracking the figure-8 around the lab tuck pose", ["main", "lineup", "render_panel"]),
     "scripts/view.py": ("Watch a tuned controller track a task in the MuJoCo 3D viewer", ["main", "simulate", "add_path"]),
     "scripts/hw_record.py": ("Record /joint_states from the lab UR7e", ["main"]),
     "scripts/hw_step_test.py": ("Play a single-joint velocity step plan", ["main"]),

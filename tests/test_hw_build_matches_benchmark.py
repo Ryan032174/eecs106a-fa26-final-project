@@ -86,6 +86,22 @@ def test_branch_offsets_at_the_lab_tuck_pose():
     assert off[2] == 0.0
 
 
+def test_figure8_tuck_starts_where_the_arm_rests():
+    """The tuck demo task starts at the lab tuck reading itself: no whole-turn offset, zero distance
+    to the start (well inside start_tolerance, so no staged move), and the whole reference stays in
+    the node's joint box."""
+    from pid_gravity_control.build import branch_offsets
+    from pid_gravity_control.session import JOINT_HIGH, JOINT_LOW
+    from ur7e_bench.model import TUCK_Q
+    ref = TASKS["figure8_tuck"](speed=0.15)
+    off, dist = branch_offsets(TUCK_Q, ref.q[0])
+    assert not off.any() and dist < 1e-9
+    reading = np.array([4.723, -1.845, -1.422, -1.393, 1.579, -3.133])      # Nov 29 tuck reading
+    off, dist = branch_offsets(reading, ref.q[0])
+    assert not off.any() and dist < 0.02
+    assert np.all(ref.q >= JOINT_LOW) and np.all(ref.q <= JOINT_HIGH)
+
+
 @pytest.mark.parametrize("name", ["MPC", "NMPC"])
 def test_plain_mpc_is_blocked_on_the_node(name):
     with pytest.raises(ValueError, match="feasible ref"):

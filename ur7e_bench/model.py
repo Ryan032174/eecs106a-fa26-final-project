@@ -214,3 +214,12 @@ def nominal_model(gravity: bool = True) -> mujoco.MjModel:
 
 
 HOME_Q = np.array([-1.5708, -1.5708, 1.5708, -1.5708, -1.5708, 0.0])
+
+# The lab tuck pose (r2d2, /joint_states on Dec 4 reordered to the model's joint order:
+# pan, lift, elbow, wrist 1, wrist 2, wrist 3). The arm rests here between sessions. The base is
+# kept at its measured 4.728 rad (= HOME_Q's base + 2*pi) so the hardware node applies no
+# whole-turn offset at all; the elbow is on the opposite branch from HOME_Q (-1.43 vs +1.57).
+# The tool points straight down here as at HOME_Q, so the same figure-8 fits around it
+# (references.figure_eight_tuck, task "figure8_tuck").
+TUCK_Q = np.array([4.728157997131348, -1.848821302453512, -1.4262396097183228,
+                   -1.4047333014062424, 1.5824413299560547, -3.1386759916888636])
