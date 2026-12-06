@@ -35,9 +35,11 @@ def parse_args(argv=None):
 
 def make_env(rank, seed, task="figure8", cost="position", constraint_penalty_weight=1000.,
              reward_mode="tracking_1mm_bonus", interface="v1", residual_base=None,
-             residual_params=None, residual_scale=None):
+             residual_params=None, residual_scale=None, feasible_ref=False):
     if reward_mode != "tracking_1mm_bonus" or residual_base is not None:
         raise ValueError("This adapter is for pure PPO tracking_1mm_bonus")
+    if feasible_ref:
+        raise ValueError("This adapter tracks the raw task reference; --feasible-ref is not supported")
 
     def initialize():
         from ur7e_bench.rl_env_1mm_bonus import URTracking1mmBonusEnv

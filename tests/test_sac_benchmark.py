@@ -1,5 +1,6 @@
 """Queue budgets, frozen-source protection and benchmark failure aggregation."""
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -28,7 +29,8 @@ def test_readme_headline_accepts_both_ppo_row_labels(monkeypatch, label):
     def read(path, *args, **kwargs):
         content = original(path, *args, **kwargs)
         if path.name == 'README.md':
-            content = content.replace('| PPO, shaped reward |', f'| {label} |')
+            # the README row may carry a note after the label, e.g. '| PPO, shaped reward (3M steps) |'
+            content = re.sub(r'\| PPO, shaped reward[^|]*\|', f'| {label} |', content, count=1)
         return content
 
     monkeypatch.setattr(Path, 'read_text', read)
