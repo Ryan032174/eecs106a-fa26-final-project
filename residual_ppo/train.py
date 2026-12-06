@@ -105,6 +105,11 @@ def experiment_config(args, seed):
     # Reuse benchmark provenance, PPO settings and validation distribution. The
     # base is resolved here rather than through the historical gains filenames.
     common = copy.copy(args)
+    # options the shared PPO trainer gained on integration (e.g. --log-std-init, --feasible-ref)
+    # that this runner does not expose: take the shared trainer's defaults
+    for name, value in vars(shared.parse_args([])).items():
+        if not hasattr(common, name):
+            setattr(common, name, value)
     common.residual_base = None
     common.reward = "shaped" if args.reward == "tracking" else args.reward
     config, conditions = shared.experiment_config(common, seed)
