@@ -44,7 +44,7 @@ next to the real Dec 4 runs at HOME:
 (38 mm peak, 17 deg tool tilt), against 11.6 mm at HOME. The published 1 mm-bonus checkpoint gives
 20.0 mm at tuck and 3.3 mm at HOME.
 
-**Which controllers work at tuck** (twin, 0.15x, slider 0.6, RMSE in mm, tuck / HOME):
+**Which controllers work at tuck** (twin, 0.15x, slider 0.6, RMSE in mm, tuck / HOME; the `trained_models/` checkpoints named here are on the `RL-models` branch):
 
 | Controller | Gains / policy | Tuck | HOME |
 |---|---|---|---|

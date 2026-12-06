@@ -1,8 +1,7 @@
 # UR7e benchmark: learned vs model-based control
 
-[Published models and individual experiment setups](trained_models/README.md#experiment-documents)
-
-[RL results, integration benchmark comparison, missing experiments and three-model figure-eight replay](results/rl_summary/README.md)
+RL study checkpoints and reward-study reports (seed-0 study runs, not the policies behind the
+benchmark tables below) live on the `RL-models` branch, in `trained_models/` and `results/rl_summary/`.
 
 Shared simulation, references, controllers and metrics for the MECENG 206A project:
 a fair comparison of a learned controller against properly tuned model-based
