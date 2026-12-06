@@ -8,6 +8,9 @@ and an identical preview of the future.
 Tasks (TASKS below):
 * circle  - 5 cm radius in world y-z, two full turns with smooth speed ramps.
 * figure8 - figure-8 in the x-z plane; joint reference always within the speed limits.
+* figure8_tuck - the same figure-8 (same size, timing and fixed tool-down orientation) around
+            the TCP at the lab tuck pose (model.TUCK_Q) instead of HOME_Q: on the arm it
+            starts where the arm already rests, so no staged move from tuck is needed.
 * wrist   - the HARD task: a straight 10 cm sweep near the wrist singularity
             (wrist_2 close to 0). The tool moves at a modest speed (~0.3 m/s peak at
             speed 1.0), but the IK joint reference for wrist_1/wrist_3 exceeds the
@@ -26,7 +29,7 @@ import dataclasses
 import mujoco
 import numpy as np
 
-from .model import HOME_Q, NOMINAL, VELOCITY_LIMITS, build_model
+from .model import HOME_Q, NOMINAL, TUCK_Q, VELOCITY_LIMITS, build_model
 
 REF_DT = 0.001  # reference sampled at the physics rate
 CIRCLE_CONFIG = dict(radius_m=0.05, base_period_s=2.0, plane="yz", n_periods=2.0, ramp_s=1.0)
@@ -111,6 +114,7 @@ def figure_eight(
     n_periods: float = 2.0,
     t_ramp: float = 1.0,
     q_start: np.ndarray = HOME_Q,
+    name: str = "figure8",
 ) -> Reference:
     """Figure-8 (1:2 Lissajous) in the world x-z plane around the TCP position
     at q_start, with the tool orientation held fixed.
@@ -140,11 +144,20 @@ def figure_eight(
     qdd = np.gradient(qd, REF_DT, axis=0)
     qd[0] = qd[-1] = 0.0
     qdd[0] = qdd[-1] = 0.0
-    ref = Reference(t=t, q=Q, qd=qd, qdd=qdd, p=p, name=f"figure8_x{speed:g}", R=R0)
+    ref = Reference(t=t, q=Q, qd=qd, qdd=qdd, p=p, name=f"{name}_x{speed:g}", R=R0)
     peak = np.abs(qd).max(axis=0)
     if np.any(peak > VELOCITY_LIMITS):
         raise ValueError(f"speed {speed}: joint speed limit exceeded {peak}")
     return ref
+
+
+def figure_eight_tuck(speed: float = 1.0) -> Reference:
+    """The benchmark figure-8 (same amplitudes, period, ramps) around the TCP at the lab tuck
+    pose TUCK_Q. The tool points down there as at HOME_Q; the TCP is on the other side of the
+    base (y = -0.62 m instead of +0.49 m) with the elbow on the other branch. Starts at rest at
+    TUCK_Q and, like figure8, ends at rest 14.5 cm along x from its start (the speed ramps shorten
+    the total phase), about 0.21 rad from TUCK_Q in joint space. Name: figure8_tuck_x<speed>."""
+    return figure_eight(speed=speed, q_start=TUCK_Q, name="figure8_tuck")
 
 
 def wrist_sweep(
@@ -221,7 +234,7 @@ def circle(speed: float = 1.0) -> Reference:
     return Reference(t=t, q=Q, qd=qd, qdd=qdd, p=p, name=f"circle_x{speed:g}", R=T[:3, :3].copy())
 
 
-TASKS = {"circle": circle, "figure8": figure_eight, "wrist": wrist_sweep}
+TASKS = {"circle": circle, "figure8": figure_eight, "figure8_tuck": figure_eight_tuck, "wrist": wrist_sweep}
 
 
 def feasible_joint_reference(ref: Reference, w_ori: float = 0.01, vel_limit: float | np.ndarray = None,
