@@ -1,0 +1,332 @@
+{
+  "schema_version": 1,
+  "description": "Selected local checkpoints explicitly requested for Git publication; intermediate runs are labelled.",
+  "models": [
+    {
+      "directory": "ppo/circle_position_experimental",
+      "algorithm": "PPO",
+      "task": "circle",
+      "cost": "position",
+      "seed": 0,
+      "reward": "tracking-v3",
+      "status": "complete",
+      "selected_transitions": 1200000,
+      "requested_transitions": 1500000,
+      "recorded_transitions": 1500000,
+      "experimental": true,
+      "source_directory": "ppo/models/ppo_pure_circle_1p5m_seed0",
+      "training_git_commit": "8119a1f3ee4a81c96d5bffe530084abb16ee3764",
+      "documentation": "ppo/circle_position_experimental/README.md"
+    },
+    {
+      "directory": "ppo/figure8_position_shaped",
+      "algorithm": "PPO",
+      "task": "figure8",
+      "cost": "position",
+      "seed": 0,
+      "reward": "shaped",
+      "status": "interrupted",
+      "selected_transitions": 1000000,
+      "requested_transitions": 3000000,
+      "recorded_transitions": 1428000,
+      "experimental": false,
+      "source_directory": "ppo/models/frozen/figure8_position",
+      "training_git_commit": "7f8289760c55596dd5b54256e54eb729c6362316",
+      "documentation": "ppo/figure8_position_shaped/README.md"
+    },
+    {
+      "directory": "ppo/figure8_position_tracking",
+      "algorithm": "PPO",
+      "task": "figure8",
+      "cost": "position",
+      "seed": 0,
+      "reward": "tracking",
+      "status": "complete",
+      "selected_transitions": 700000,
+      "requested_transitions": 1000000,
+      "recorded_transitions": 1000000,
+      "experimental": false,
+      "source_directory": "ppo/models/tracking_figure8_position_1m_seed0",
+      "training_git_commit": "7f8289760c55596dd5b54256e54eb729c6362316",
+      "documentation": "ppo/figure8_position_tracking/README.md"
+    },
+    {
+      "directory": "ppo/figure8_position_tracking_1mm_bonus",
+      "algorithm": "PPO",
+      "task": "figure8",
+      "cost": "position",
+      "seed": 0,
+      "reward": "tracking_1mm_bonus",
+      "status": "complete",
+      "selected_transitions": 1000000,
+      "requested_transitions": 1000000,
+      "recorded_transitions": 1000000,
+      "experimental": false,
+      "source_directory": "ppo/models/tracking_1mm_bonus_figure8_position_1m_seed0",
+      "training_git_commit": "fd75953e36e9d0a54acc3a907e5285879cfa53b8",
+      "documentation": "ppo/figure8_position_tracking_1mm_bonus/README.md"
+    },
+    {
+      "directory": "ppo/wrist_pose_shaped",
+      "algorithm": "PPO",
+      "task": "wrist",
+      "cost": "pose",
+      "seed": 0,
+      "reward": "shaped",
+      "status": "complete",
+      "selected_transitions": 300000,
+      "requested_transitions": 1000000,
+      "recorded_transitions": 1000000,
+      "experimental": false,
+      "source_directory": "ppo/models/wrist_pose_shaped_1m_seed0",
+      "training_git_commit": "fd75953e36e9d0a54acc3a907e5285879cfa53b8",
+      "documentation": "ppo/wrist_pose_shaped/README.md"
+    },
+    {
+      "directory": "ppo/wrist_pose_tracking",
+      "algorithm": "PPO",
+      "task": "wrist",
+      "cost": "pose",
+      "seed": 0,
+      "reward": "tracking",
+      "status": "complete",
+      "selected_transitions": 800000,
+      "requested_transitions": 1000000,
+      "recorded_transitions": 1000000,
+      "experimental": false,
+      "source_directory": "ppo/models/wrist_pose_tracking_1m_seed0",
+      "training_git_commit": "fd75953e36e9d0a54acc3a907e5285879cfa53b8",
+      "documentation": "ppo/wrist_pose_tracking/README.md"
+    },
+    {
+      "directory": "sac/circle_position_experimental/circle_seed0",
+      "algorithm": "SAC",
+      "task": "circle",
+      "cost": "position",
+      "seed": 0,
+      "reward": "tracking-v3",
+      "status": "complete",
+      "selected_transitions": 700000,
+      "requested_transitions": 1000000,
+      "recorded_transitions": 1000000,
+      "experimental": true,
+      "source_directory": "sac/models/circle_seed0",
+      "training_git_commit": "43a42ce71cd3289414454f42552414adb1bbf6a6",
+      "documentation": "sac/circle_position_experimental/circle_seed0/README.md"
+    },
+    {
+      "directory": "sac/figure8_position_shaped/figure8_position_seed0",
+      "algorithm": "SAC",
+      "task": "figure8",
+      "cost": "position",
+      "seed": 0,
+      "reward": "shaped",
+      "status": "complete",
+      "selected_transitions": 400000,
+      "requested_transitions": 1000000,
+      "recorded_transitions": 1000000,
+      "experimental": false,
+      "source_directory": "sac/models/reward_comparison_1m_seed0/shaped/figure8_position_seed0",
+      "training_git_commit": "fd75953e36e9d0a54acc3a907e5285879cfa53b8",
+      "documentation": "sac/figure8_position_shaped/figure8_position_seed0/README.md"
+    },
+    {
+      "directory": "residual_ppo/figure8_position_shaped",
+      "algorithm": "Residual PPO",
+      "task": "figure8",
+      "cost": "position",
+      "seed": 0,
+      "reward": "shaped",
+      "status": "in_progress_snapshot",
+      "selected_transitions": 200000,
+      "requested_transitions": 1000000,
+      "recorded_transitions": 300000,
+      "experimental": false,
+      "source_directory": "results/_tmp_residual_ppo_push/residual_ppo/models/figure8_position_shaped",
+      "training_git_commit": "",
+      "documentation": "residual_ppo/figure8_position_shaped/README.md"
+    },
+    {
+      "directory": "residual_ppo/circle_position_shaped",
+      "algorithm": "Residual PPO",
+      "task": "circle",
+      "cost": "position",
+      "seed": 0,
+      "reward": "shaped",
+      "status": "complete",
+      "selected_transitions": 900000,
+      "requested_transitions": 1000000,
+      "recorded_transitions": 1000000,
+      "experimental": false,
+      "source_directory": "residual_ppo/models/circle_position_shaped_seed0",
+      "training_git_commit": "",
+      "documentation": "residual_ppo/circle_position_shaped/README.md"
+    }
+  ],
+  "files": {
+    "ppo/circle_position_experimental/ppo_seed0.zip": {
+      "sha256": "4540f06c722e5998419beac31ce78f5a402a3ba2819462bf216acc9871115933",
+      "bytes": 740687
+    },
+    "ppo/circle_position_experimental/ppo_seed0_vecnorm.pkl": {
+      "sha256": "a4ddf411e28cee8aa0ff9935391bc4d645254a59cb15eaeb96c9fc56afa8bbc9",
+      "bytes": 5541
+    },
+    "ppo/circle_position_experimental/ppo_seed0_checkpoint.json": {
+      "sha256": "a9becf4cae89cc274ae3c6e12595c3b6e0dd143a7b44d6aaac0ae33f80c09912",
+      "bytes": 13953
+    },
+    "ppo/circle_position_experimental/ppo_seed0_manifest.json": {
+      "sha256": "a4ad274791b2b4735094e9c2f777ef4da589715765e4e929b28dd192c71c360f",
+      "bytes": 24323
+    },
+    "ppo/figure8_position_shaped/ppo_seed0.zip": {
+      "sha256": "15344b8c9ddf75b45df3c39f90a61b475ce041f2c53d8133b02e2e8e97e56f57",
+      "bytes": 2208004
+    },
+    "ppo/figure8_position_shaped/ppo_seed0_vecnorm.pkl": {
+      "sha256": "b6e6e931b40009f602002b4d2162d30e489afe7a53776f6fa95952166b964d3f",
+      "bytes": 5574
+    },
+    "ppo/figure8_position_shaped/ppo_seed0_checkpoint.json": {
+      "sha256": "02bca042bdda7222a0be1116bb4a13c40a426d854069be4d6f902a571d421c72",
+      "bytes": 16458
+    },
+    "ppo/figure8_position_shaped/ppo_seed0_manifest.json": {
+      "sha256": "e55e0006764990569580bab16c3588aaacddc6ea85c2d9794f70e2755ae0a0ba",
+      "bytes": 26165
+    },
+    "ppo/figure8_position_tracking/ppo_seed0.zip": {
+      "sha256": "41eae82c50b3711b2d7035f4aa787ff9a678c6c01f66db5a806a1015bcfc6139",
+      "bytes": 2208004
+    },
+    "ppo/figure8_position_tracking/ppo_seed0_vecnorm.pkl": {
+      "sha256": "e760f698973cd757bf1d259c97a9b7f2fcee7050de9de869f7b9af9496bb9bb7",
+      "bytes": 5574
+    },
+    "ppo/figure8_position_tracking/ppo_seed0_checkpoint.json": {
+      "sha256": "9693419ef52b26b712d4c5dbf09f5ab2a2b4c61a11207d692bab026ea3a237af",
+      "bytes": 17236
+    },
+    "ppo/figure8_position_tracking/ppo_seed0_manifest.json": {
+      "sha256": "a027da3a0c425be558af53b292561cd43ff9e4e2458d22ab4671bda97e49f756",
+      "bytes": 24712
+    },
+    "ppo/figure8_position_tracking_1mm_bonus/ppo_seed0.zip": {
+      "sha256": "01b81e963a1b144e5a8a31df17b4e6ac29b613aeb1f2a827789b81d59bed325e",
+      "bytes": 2207989
+    },
+    "ppo/figure8_position_tracking_1mm_bonus/ppo_seed0_vecnorm.pkl": {
+      "sha256": "f51496b5749df3f08bf76fe7c6685ca92136208fc19546a92ccfe03f9ed283f5",
+      "bytes": 5574
+    },
+    "ppo/figure8_position_tracking_1mm_bonus/ppo_seed0_checkpoint.json": {
+      "sha256": "2cbf66997cefa14494716f289efe151659c2b8ad4e8f76df3e8b155d3bbb5e79",
+      "bytes": 18482
+    },
+    "ppo/figure8_position_tracking_1mm_bonus/ppo_seed0_manifest.json": {
+      "sha256": "550a8fceeeb7a98054d0443c657bbe6d024cac3df0b8df4229a6c9ec4785463b",
+      "bytes": 26580
+    },
+    "ppo/wrist_pose_shaped/ppo_seed0.zip": {
+      "sha256": "d7280535c46645ebef49d4601e6d2c9cc3f8dc2b63ad0b5ae29401c244b8874c",
+      "bytes": 2207987
+    },
+    "ppo/wrist_pose_shaped/ppo_seed0_vecnorm.pkl": {
+      "sha256": "ff8ccbaef180a4eb6ebf1e42cef5360c03be878d8c5a2fd28cf1d949315d04c4",
+      "bytes": 5574
+    },
+    "ppo/wrist_pose_shaped/ppo_seed0_checkpoint.json": {
+      "sha256": "2b3f9b82a7373307af49af14d65975e7ffe4b80f5ce28499f61ad259f1213136",
+      "bytes": 17747
+    },
+    "ppo/wrist_pose_shaped/ppo_seed0_manifest.json": {
+      "sha256": "a123fac64528515f630794858276a2bc02d12a41d30215bb6e12062959a4055d",
+      "bytes": 25647
+    },
+    "ppo/wrist_pose_tracking/ppo_seed0.zip": {
+      "sha256": "718f16f14aba28dfd5781e24088d49ff2ffb80b4dfb7f679211d62c6443f191d",
+      "bytes": 2208004
+    },
+    "ppo/wrist_pose_tracking/ppo_seed0_vecnorm.pkl": {
+      "sha256": "6254c2da140f31be5a3620967936b5c06425b8fd770d61bb7492133dedaba33b",
+      "bytes": 5574
+    },
+    "ppo/wrist_pose_tracking/ppo_seed0_checkpoint.json": {
+      "sha256": "500016d5e54079e6126bf157ed2d0331e0dc26e2ed5e5247f4853fc866c36fa6",
+      "bytes": 17961
+    },
+    "ppo/wrist_pose_tracking/ppo_seed0_manifest.json": {
+      "sha256": "994273e090fce93b68f7add2519f92a86e3281a6db29185969da3c471b146a5d",
+      "bytes": 25896
+    },
+    "sac/circle_position_experimental/circle_seed0/sac_seed0.zip": {
+      "sha256": "376a2a50a4e77dfcfae1dfd6579dadd6cfc222a7b980018d26e77ac905429bb0",
+      "bytes": 1346264
+    },
+    "sac/circle_position_experimental/circle_seed0/sac_seed0_vecnorm.pkl": {
+      "sha256": "dc41cb5a3c266c3f0b1185939d116743d481373cc260cafaa045c110bcbc2764",
+      "bytes": 4050
+    },
+    "sac/circle_position_experimental/circle_seed0/sac_seed0_checkpoint.json": {
+      "sha256": "1468f07d7249543fba59652ac508ddd59c4d1308a50e33c8d04f55cfee33325e",
+      "bytes": 14762
+    },
+    "sac/circle_position_experimental/circle_seed0/sac_seed0_manifest.json": {
+      "sha256": "3509e72cec47c807f2c73e728a8bd71c7654900aa93ea0fa66cb8a2d7518f207",
+      "bytes": 22562
+    },
+    "sac/figure8_position_shaped/figure8_position_seed0/sac_seed0.zip": {
+      "sha256": "8a6f1e1e5a3b18f6ed84f357831fc36068ae9ce4fae71379ae90c2752d49c656",
+      "bytes": 1343364
+    },
+    "sac/figure8_position_shaped/figure8_position_seed0/sac_seed0_vecnorm.pkl": {
+      "sha256": "09fe60fede209d26c54b8fd23d2df789e1f59306666128e1110cb0d53b1d5b0e",
+      "bytes": 4415
+    },
+    "sac/figure8_position_shaped/figure8_position_seed0/sac_seed0_checkpoint.json": {
+      "sha256": "ea6c005609dcf7952ac30f87cf4e19056ff4ece4f48cc3985ef94454c5ddfab5",
+      "bytes": 18466
+    },
+    "sac/figure8_position_shaped/figure8_position_seed0/sac_seed0_manifest.json": {
+      "sha256": "912af36ef779c913a266ece3e9cbdd69251eab5d620485f3d641f89906b016de",
+      "bytes": 26776
+    },
+    "residual_ppo/figure8_position_shaped/ppo_seed0.zip": {
+      "sha256": "9ac76d01ef4021e791acfa77dd1c24ae92cb0ee5a5b66e041f352017d39599d9",
+      "bytes": 2207987
+    },
+    "residual_ppo/figure8_position_shaped/ppo_seed0_vecnorm.pkl": {
+      "sha256": "7c6229270edeba0a6f2d7e906d35834aa7c8889afb5f5414efa7b52dfaae4e7b",
+      "bytes": 5574
+    },
+    "residual_ppo/figure8_position_shaped/ppo_seed0_checkpoint.json": {
+      "sha256": "4505c37037a3349e4d228af5715b3603a7c6f67c8bd850c5f5e8d57cdedabc46",
+      "bytes": 19053
+    },
+    "residual_ppo/figure8_position_shaped/ppo_seed0_manifest.json": {
+      "sha256": "e264a39321e8b271ee6779aeff746da4cace668873e3ca468c87212be7b9f191",
+      "bytes": 22268
+    },
+    "residual_ppo/circle_position_shaped/ppo_seed0.zip": {
+      "bytes": 2208745,
+      "sha256": "981fc39a1df76f2123dc856c08674b262a43a63f3294c469d45bc9dfc57952ed"
+    },
+    "residual_ppo/circle_position_shaped/ppo_seed0_vecnorm.pkl": {
+      "bytes": 5647,
+      "sha256": "ba5e6c2746af1c3a3a87e944677972c8ba0190f560ef59c736115cfcaf793e57"
+    },
+    "residual_ppo/circle_position_shaped/ppo_seed0_checkpoint.json": {
+      "bytes": 39559,
+      "sha256": "61d226396753e6fd62990750dd42432aebc3268d72cdb6688dd9dd719ff80ffa"
+    },
+    "residual_ppo/circle_position_shaped/ppo_seed0_manifest.json": {
+      "bytes": 47427,
+      "sha256": "ab7eb9a3b13304684ef92068aa47193a62c212821f0524741e97c8c4bdd86ea3"
+    }
+  },
+  "unavailable": [
+    "SAC wrist/pose: no local trained checkpoint",
+    "Residual PPO figure8/tracking and wrist/pose: queued; no trained checkpoint yet"
+  ]
+}

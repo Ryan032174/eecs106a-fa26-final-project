@@ -20,6 +20,10 @@ results/ppo_*
 *.pth
 *.ckpt
 
+# Explicitly published policies are verified against trained_models/catalog.json.
+!trained_models/**/*.zip
+!trained_models/**/*.pkl
+
 # Editors / OS
 .vscode/
 .idea/
@@ -36,6 +40,7 @@ results/videos/
 hardware/
 
 # Local RL artifacts; sources and model placeholders stay versioned.
+ppo/logs/
 ppo/models/**
 !ppo/models/.gitkeep
 sac/logs/
@@ -48,3 +53,9 @@ results/reproduced/
 .env
 .env.*
 *.env
+
+# Residual SAC sources and curated reports stay versioned; runs stay local.
+residual_sac/models/**
+!residual_sac/models/.gitkeep
+residual_sac/logs/
+residual_sac/run_plan.json

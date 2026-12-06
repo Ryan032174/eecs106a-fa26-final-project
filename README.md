@@ -1,5 +1,9 @@
 # UR7e benchmark: learned vs model-based control
 
+[Published models and individual experiment setups](trained_models/README.md#experiment-documents)
+
+[RL results, integration benchmark comparison, missing experiments and three-model figure-eight replay](results/rl_summary/README.md)
+
 Shared simulation, references, controllers and metrics for the MECENG 206A project:
 a fair comparison of a learned controller against properly tuned model-based
 controllers for trajectory tracking on a UR7e, following Kunapuli et al.,
@@ -25,6 +29,11 @@ SAC uses that same runtime and the unchanged benchmark environment; see
 [SAC training and evaluation](sac/README.md). The earlier `tracking-v3` SAC run is
 experimental and excluded from the frozen tables; its provenance and diagnostic
 scores are in the [integration audit](sac/reports/INTEGRATION_AUDIT.md).
+For residual PPO with both benchmark-shaped and millimetre tracking rewards,
+see [the separate residual PPO runner](residual_ppo/README.md), including prepared
+figure-eight/position and near-singular wrist/pose runs.
+For the same residual action path and rewards with SAC, see
+[residual SAC training and paired benchmarking](residual_sac/README.md).
 Training writes live TensorBoard events to `out-dir/tensorboard`; see the
 [PPO protocol](docs/PPO_BENCHMARK.md#live-tensorboard-and-the-wsl-runtime) for the
 dashboard command and the WSL runner for hosts that block native Windows DLLs.

@@ -1,0 +1,281 @@
+{
+  "description": "full nominal zero-residual preflight against the official base harness",
+  "checks": [
+    {
+      "task": "figure8",
+      "cost": "position",
+      "reward": "shaped",
+      "seed": 0,
+      "base_selection": "fixed candidate; not tuned",
+      "checks": [
+        {
+          "speed": 0.25,
+          "stream_steps": 7400,
+          "simulated_time_s": 14.8,
+          "learning_return": -0.01658881970273832,
+          "ppo_episode_cost": 0.00022417323922619342,
+          "ee_rmse_mm": 0.1480622644731949,
+          "ori_rms_deg": 7.430601323114101e-05,
+          "failed": false
+        },
+        {
+          "speed": 0.4,
+          "stream_steps": 5000,
+          "simulated_time_s": 10.0,
+          "learning_return": -0.028890819266156727,
+          "ppo_episode_cost": 0.0005778163853231347,
+          "ee_rmse_mm": 0.23391338639607334,
+          "ori_rms_deg": 0.00011513799947929324,
+          "failed": false
+        },
+        {
+          "speed": 0.55,
+          "stream_steps": 3909,
+          "simulated_time_s": 7.818,
+          "learning_return": -0.04466239089839472,
+          "ppo_episode_cost": 0.0011425528180336623,
+          "ee_rmse_mm": 0.32203366215296697,
+          "ori_rms_deg": 0.0001547315954394376,
+          "failed": false
+        },
+        {
+          "speed": 0.7,
+          "stream_steps": 3286,
+          "simulated_time_s": 6.572,
+          "learning_return": -0.06491398795862119,
+          "ppo_episode_cost": 0.001975470652643982,
+          "ee_rmse_mm": 0.4123930310629792,
+          "ori_rms_deg": 0.00019153155782728222,
+          "failed": false
+        },
+        {
+          "speed": 0.85,
+          "stream_steps": 2882,
+          "simulated_time_s": 5.764,
+          "learning_return": -0.09359814045358261,
+          "ppo_episode_cost": 0.003247677398585826,
+          "ee_rmse_mm": 0.513900022877017,
+          "ori_rms_deg": 0.0002326821429374583,
+          "failed": false
+        },
+        {
+          "speed": 1.0,
+          "stream_steps": 2600,
+          "simulated_time_s": 5.2,
+          "learning_return": -0.13173550078145133,
+          "ppo_episode_cost": 0.005066750030055817,
+          "ee_rmse_mm": 0.6236246386842546,
+          "ori_rms_deg": 0.0002802150601038122,
+          "failed": false
+        }
+      ]
+    },
+    {
+      "task": "figure8",
+      "cost": "position",
+      "reward": "tracking",
+      "seed": 0,
+      "base_selection": "fixed candidate; not tuned",
+      "checks": [
+        {
+          "speed": 0.25,
+          "stream_steps": 7400,
+          "simulated_time_s": 14.8,
+          "learning_return": -16.349875702861475,
+          "ppo_episode_cost": 0.00022417323922619342,
+          "ee_rmse_mm": 0.1480622644731949,
+          "ori_rms_deg": 7.430601323114101e-05,
+          "failed": false
+        },
+        {
+          "speed": 0.4,
+          "stream_steps": 5000,
+          "simulated_time_s": 10.0,
+          "learning_return": -27.843373511175592,
+          "ppo_episode_cost": 0.0005778163853231347,
+          "ee_rmse_mm": 0.23391338639607334,
+          "ori_rms_deg": 0.00011513799947929324,
+          "failed": false
+        },
+        {
+          "speed": 0.55,
+          "stream_steps": 3909,
+          "simulated_time_s": 7.818,
+          "learning_return": -41.59079049201954,
+          "ppo_episode_cost": 0.0011425528180336623,
+          "ee_rmse_mm": 0.32203366215296697,
+          "ori_rms_deg": 0.0001547315954394376,
+          "failed": false
+        },
+        {
+          "speed": 0.7,
+          "stream_steps": 3286,
+          "simulated_time_s": 6.572,
+          "learning_return": -57.618835079280586,
+          "ppo_episode_cost": 0.001975470652643982,
+          "ee_rmse_mm": 0.4123930310629792,
+          "ori_rms_deg": 0.00019153155782728222,
+          "failed": false
+        },
+        {
+          "speed": 0.85,
+          "stream_steps": 2882,
+          "simulated_time_s": 5.764,
+          "learning_return": -77.97018922575927,
+          "ppo_episode_cost": 0.003247677398585826,
+          "ee_rmse_mm": 0.513900022877017,
+          "ori_rms_deg": 0.0002326821429374583,
+          "failed": false
+        },
+        {
+          "speed": 1.0,
+          "stream_steps": 2600,
+          "simulated_time_s": 5.2,
+          "learning_return": -100.59834201151993,
+          "ppo_episode_cost": 0.005066750030055817,
+          "ee_rmse_mm": 0.6236246386842546,
+          "ori_rms_deg": 0.0002802150601038122,
+          "failed": false
+        }
+      ]
+    },
+    {
+      "task": "wrist",
+      "cost": "pose",
+      "reward": "shaped",
+      "seed": 0,
+      "base_selection": "fixed candidate; not tuned",
+      "checks": [
+        {
+          "speed": 0.25,
+          "stream_steps": 5000,
+          "simulated_time_s": 10.0,
+          "learning_return": -0.0015039370978573146,
+          "ppo_episode_cost": 3.0078741957146305e-05,
+          "ee_rmse_mm": 0.054161650456349575,
+          "ori_rms_deg": 0.001034258351572695,
+          "failed": false
+        },
+        {
+          "speed": 0.4,
+          "stream_steps": 3500,
+          "simulated_time_s": 7.0,
+          "learning_return": -0.0025735816571887614,
+          "ppo_episode_cost": 7.353090449110747e-05,
+          "ee_rmse_mm": 0.08355037814449917,
+          "ori_rms_deg": 0.0015841994150146911,
+          "failed": false
+        },
+        {
+          "speed": 0.55,
+          "stream_steps": 2818,
+          "simulated_time_s": 5.636,
+          "learning_return": -0.003736364047131967,
+          "ppo_episode_cost": 0.00013258921217273382,
+          "ee_rmse_mm": 0.10998927878408296,
+          "ori_rms_deg": 0.0021283922395471944,
+          "failed": false
+        },
+        {
+          "speed": 0.7,
+          "stream_steps": 2428,
+          "simulated_time_s": 4.856,
+          "learning_return": -0.11922166728389505,
+          "ppo_episode_cost": 0.004910282798045529,
+          "ee_rmse_mm": 0.25884628660417786,
+          "ori_rms_deg": 0.2846818865126957,
+          "failed": false
+        },
+        {
+          "speed": 0.85,
+          "stream_steps": 2176,
+          "simulated_time_s": 4.352,
+          "learning_return": -0.7461572676637795,
+          "ppo_episode_cost": 0.034290315286006734,
+          "ee_rmse_mm": 0.5893694471373534,
+          "ori_rms_deg": 0.8495687541132568,
+          "failed": false
+        },
+        {
+          "speed": 1.0,
+          "stream_steps": 2000,
+          "simulated_time_s": 4.0,
+          "learning_return": -2.922539300211514,
+          "ppo_episode_cost": 0.14612696501057565,
+          "ee_rmse_mm": 1.9711410467096926,
+          "ori_rms_deg": 1.739196011923809,
+          "failed": false
+        }
+      ]
+    },
+    {
+      "task": "wrist",
+      "cost": "pose",
+      "reward": "tracking",
+      "seed": 0,
+      "base_selection": "fixed candidate; not tuned",
+      "checks": [
+        {
+          "speed": 0.25,
+          "stream_steps": 5000,
+          "simulated_time_s": 10.0,
+          "learning_return": -1.5003812873297648,
+          "ppo_episode_cost": 3.0078741957146305e-05,
+          "ee_rmse_mm": 0.054161650456349575,
+          "ori_rms_deg": 0.001034258351572695,
+          "failed": false
+        },
+        {
+          "speed": 0.4,
+          "stream_steps": 3500,
+          "simulated_time_s": 7.0,
+          "learning_return": -2.5580058421664185,
+          "ppo_episode_cost": 7.353090449110747e-05,
+          "ee_rmse_mm": 0.08355037814449917,
+          "ori_rms_deg": 0.0015841994150146911,
+          "failed": false
+        },
+        {
+          "speed": 0.55,
+          "stream_steps": 2818,
+          "simulated_time_s": 5.636,
+          "learning_return": -3.692613393731294,
+          "ppo_episode_cost": 0.00013258921217273382,
+          "ee_rmse_mm": 0.10998927878408296,
+          "ori_rms_deg": 0.0021283922395471944,
+          "failed": false
+        },
+        {
+          "speed": 0.7,
+          "stream_steps": 2428,
+          "simulated_time_s": 4.856,
+          "learning_return": -54.7441310736735,
+          "ppo_episode_cost": 0.004910282798045529,
+          "ee_rmse_mm": 0.25884628660417786,
+          "ori_rms_deg": 0.2846818865126957,
+          "failed": false
+        },
+        {
+          "speed": 0.85,
+          "stream_steps": 2176,
+          "simulated_time_s": 4.352,
+          "learning_return": -146.76894439639455,
+          "ppo_episode_cost": 0.034290315286006734,
+          "ee_rmse_mm": 0.5893694471373534,
+          "ori_rms_deg": 0.8495687541132568,
+          "failed": false
+        },
+        {
+          "speed": 1.0,
+          "stream_steps": 2000,
+          "simulated_time_s": 4.0,
+          "learning_return": -280.5091869948527,
+          "ppo_episode_cost": 0.14612696501057565,
+          "ee_rmse_mm": 1.9711410467096926,
+          "ori_rms_deg": 1.739196011923809,
+          "failed": false
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,635 @@
+{
+  "config": {
+    "cost_protocol": "stream-cost-v1",
+    "task": "circle",
+    "cost": "position",
+    "mode": "velocity",
+    "seed": 0,
+    "control_config": {
+      "mode": "pure_ppo",
+      "velocity_scale": 1.0
+    },
+    "reward_profile": "tracking-v3",
+    "algorithm": "SAC",
+    "pure_ppo": false,
+    "training_reset": {
+      "episode_steps": 128,
+      "random_start_probability": 0.8,
+      "initial_error_std": 0.015,
+      "plant_refresh_episodes": 8
+    },
+    "learning_rate_final": 3e-05,
+    "constraint_protocol": "mpc-constraints-v1",
+    "constraint_penalty_weight": 1000.0,
+    "constraint_tolerances": {
+      "speed_rad_s": 1e-05,
+      "acceleration_rad_s2": 0.0005
+    },
+    "constraint_penalty_interval_s": 0.02,
+    "constraint_offset_observer_gain": 0.2,
+    "constraint_evaluation": "raw command and measured velocity before clipping; nominal input-offset observer",
+    "trajectory_config": {
+      "radius_m": 0.05,
+      "base_period_s": 2.0,
+      "plane": "yz",
+      "n_periods": 2.0,
+      "ramp_s": 1.0
+    },
+    "requested_transitions": 1000000,
+    "envs": 4,
+    "environment_seeds": [
+      0,
+      1,
+      2,
+      3
+    ],
+    "rate_hz": 50.0,
+    "stream_hz": 500,
+    "physics_dt": 0.001,
+    "observation_dim": 90,
+    "observation_order": [
+      "(q_ref-q)/0.05",
+      "qd_ref",
+      "q/pi",
+      "qd",
+      "(future_q-q_ref)/0.05",
+      "previous_action"
+    ],
+    "preview_horizon": 10,
+    "preview_dt": 0.02,
+    "action_dim": 6,
+    "action_scale": 1.0,
+    "command_hold": "full direct SAC command",
+    "sensor_noise_std": 0.0001,
+    "weights": {
+      "w_tau": 1e-09,
+      "w_dtau": 1e-06,
+      "ori_lever_m": 0.0
+    },
+    "reward_scale": 10000.0,
+    "norm_obs": false,
+    "norm_reward": false,
+    "clip_obs": 10.0,
+    "reward_clipping": "disabled",
+    "termination": "natural completion and failure terminal; training fragment time limits truncated",
+    "failure_policy": {
+      "joint_error_rad": 0.5,
+      "max_stream_cost": 0.05,
+      "failure_cost": 0.05,
+      "benchmark_failure_cost": "infinity"
+    },
+    "servo": {
+      "bandwidth": 50.0,
+      "delay_steps": 2,
+      "accel_limit": 40.0
+    },
+    "training_distribution": {
+      "speeds": [
+        0.25,
+        0.4,
+        0.55,
+        0.7,
+        0.85,
+        1.0
+      ],
+      "gripper_scale": [
+        0.8,
+        1.2
+      ],
+      "payload_kg": [
+        0.0,
+        1.5
+      ],
+      "friction_scale": [
+        0.5,
+        1.5
+      ]
+    },
+    "validation_seed": 20000,
+    "validation_noise_seeds": [
+      30000,
+      30001,
+      30002,
+      30003,
+      30004,
+      30005
+    ],
+    "validation_conditions": [
+      {
+        "plant": {
+          "gripper_mass_kg": 1.0107157707923482,
+          "extra_payload_kg": 1.3529978213383085,
+          "viscous": [
+            0.2618304235963745,
+            0.5932082711512496,
+            0.5921616466698099,
+            0.06571996174027703,
+            0.055184733414894716,
+            0.0513008976552835
+          ],
+          "coulomb": [
+            1.0658418685722726,
+            1.3348190591813087,
+            0.72827325397215,
+            0.18069826761642624,
+            0.2798491645496987,
+            0.22458257864079922
+          ],
+          "armature_scale": 1.0,
+          "link_mass_scale": 1.0
+        },
+        "speed": 0.7
+      },
+      {
+        "plant": {
+          "gripper_mass_kg": 0.8252864144424387,
+          "extra_payload_kg": 1.1670654758364263,
+          "viscous": [
+            0.26663410440637886,
+            0.7376556142889017,
+            0.3140911966968927,
+            0.1489641941360545,
+            0.0691589035443435,
+            0.06506070978572005
+          ],
+          "coulomb": [
+            1.3699808373805207,
+            1.0298094785698302,
+            0.5292163910882882,
+            0.11841430196547933,
+            0.12583869599871308,
+            0.23064066983347475
+          ],
+          "armature_scale": 1.0,
+          "link_mass_scale": 1.0
+        },
+        "speed": 0.85
+      },
+      {
+        "plant": {
+          "gripper_mass_kg": 0.9431181285265937,
+          "extra_payload_kg": 0.9359105620670275,
+          "viscous": [
+            0.3865279187866523,
+            0.3312356961913839,
+            0.7170772135758834,
+            0.11207321082810316,
+            0.10164268887367545,
+            0.09378500113906611
+          ],
+          "coulomb": [
+            1.2619399269556204,
+            0.5025298109458176,
+            0.7105840934092786,
+            0.2502564592183875,
+            0.13504352311722517,
+            0.15548563134681626
+          ],
+          "armature_scale": 1.0,
+          "link_mass_scale": 1.0
+        },
+        "speed": 0.7
+      },
+      {
+        "plant": {
+          "gripper_mass_kg": 1.1803793198142372,
+          "extra_payload_kg": 0.9875886354585492,
+          "viscous": [
+            0.4641414069750124,
+            0.4799508063913837,
+            0.6011762654444083,
+            0.1402873277053021,
+            0.10113875294170703,
+            0.1287530134017547
+          ],
+          "coulomb": [
+            1.1460715125191232,
+            0.5788753853076022,
+            1.137251007613699,
+            0.27176887626820706,
+            0.13045425202673733,
+            0.2399264941726524
+          ],
+          "armature_scale": 1.0,
+          "link_mass_scale": 1.0
+        },
+        "speed": 0.25
+      },
+      {
+        "plant": {
+          "gripper_mass_kg": 1.178711336001672,
+          "extra_payload_kg": 1.2014548967329741,
+          "viscous": [
+            0.6534884477140456,
+            0.3024011254624479,
+            0.4375950040901366,
+            0.1479242364947873,
+            0.07343790676166766,
+            0.07151985078864671
+          ],
+          "coulomb": [
+            1.4198370047741844,
+            0.7665173118730462,
+            1.4236200221820905,
+            0.11920501746907988,
+            0.288288849148192,
+            0.1556512642487708
+          ],
+          "armature_scale": 1.0,
+          "link_mass_scale": 1.0
+        },
+        "speed": 0.7
+      },
+      {
+        "plant": {
+          "gripper_mass_kg": 0.966546047124509,
+          "extra_payload_kg": 0.06652296617753306,
+          "viscous": [
+            0.3878893423156156,
+            0.6982271065710746,
+            0.6718132116135145,
+            0.08492784468567342,
+            0.12094243240689023,
+            0.08862570878725334
+          ],
+          "coulomb": [
+            0.6746186191597342,
+            0.8792493774995432,
+            1.2237892238350165,
+            0.20453283080127327,
+            0.2919994484889605,
+            0.20973716260910547
+          ],
+          "armature_scale": 1.0,
+          "link_mass_scale": 1.0
+        },
+        "speed": 0.4
+      }
+    ],
+    "selection": "fewest failures, then mean squared TCP RMSE",
+    "eval_every": 100000,
+    "device": "cpu",
+    "torch_threads": 1,
+    "tensorboard_dir": "/mnt/c/Users/marco/CODE/eecs106a-fa26-final-project/sac/logs/tensorboard/circle_seed0",
+    "python": "3.14.4 (main, Apr  8 2026, 04:02:31) [GCC 15.2.0]",
+    "platform": "Linux-6.18.33.2-microsoft-standard-WSL2-x86_64-with-glibc2.43",
+    "git_commit": "43a42ce71cd3289414454f42552414adb1bbf6a6",
+    "source_sha256": {
+      "models/robotiq_hande/assets/coupler.stl": "5efab24f71fd9cd446244c362911991ac1724d8e30df2511295b5d49faa98fcb",
+      "models/robotiq_hande/assets/finger_1-collision.stl": "9c5af0985e3cfb04348614fcad6c5741572c07d2533cc94f4713d22b900fd007",
+      "models/robotiq_hande/assets/finger_1.stl": "5c14a78ced1da08ccf9140df9ca2b716f0fe4ff8edab3d9d9aaa3471c5556475",
+      "models/robotiq_hande/assets/finger_2-collision.stl": "60e91c72591a99d93fff1eb9287a9d81f86ae31f47d01ffe9cb1cf204d21013a",
+      "models/robotiq_hande/assets/finger_2.stl": "372996f2381ae8b53283e825edc99e5abe6bf34fa5e16430c238cced9de3cb14",
+      "models/robotiq_hande/assets/hande-collision.stl": "b701398eee9ee9529217700df5443665f0e1fde00e92f476df594cfccbf19ee2",
+      "models/robotiq_hande/assets/hande.stl": "9548b1ee300a77f262a0adcf7692899dca55c4cdca7ab19b679dc79b649c39f8",
+      "models/robotiq_hande/hande.xml": "f3abff4bdf14700466d9a13e38cb3f1b0657e8503e0220738fb093ac0b797e1f",
+      "models/robotiq_hande/scene.xml": "b9a558b229418285b3e65d08284af3c65b71603900a15835961f70b98a9c7691",
+      "models/ur5e/ur5e_menagerie.xml": "ad43463cec360519908b557258f30579e68be05df73a7380209d0f5e715a26a4",
+      "ppo/__init__.py": "dfef126edbd54a13ecf0a2431a48ddb947b0dc692fbcf3c287f9adbde85e188e",
+      "ppo/train.py": "3c6fe357571bda813a22050e8509d6b4f7d2ae463527479606d61528cfad5790",
+      "ppo/train_wsl.sh": "0c4bf624b22919c3164b4e0ca4fd8bb69b08f7155e808f22ee9c1a9b6c6e0ee2",
+      "ppo/view.py": "ce717bdc2cc4da44308137ed819d43d96b1d351386f6b67cea3ad40769b9e25f",
+      "ppo/view_wsl.sh": "f04cd7b27964e0d2411d120155459b2471c67fc1bad4cae2a8ef8cadfbeb1e7c",
+      "requirements-ppo.txt": "2746e174c8461c1adc2ff65fca79a7880bcab07377dfb141b77f5808d479c27d",
+      "requirements.txt": "052a42d1d8f99124fe628a9f1a27c1e7c81120879505ba6a4f17070a6d679052",
+      "scripts/check_commit.py": "1248b22cef10d49b5820ca6fc78fa912b641df0b9286ed384291c6fd3471061a",
+      "scripts/evaluate.py": "e4919fb527e4572cdf01b9174b5c16f7061db14e8b10abc9cfbcfdc6ef81fe53",
+      "scripts/evaluate_velocity.py": "593eecb2e1253e638a4fb8ae96d0a4c4387968fbd2abaf6b86d1dc26b94a5c15",
+      "scripts/kinematics_check.py": "3daff20c4fafdf038ad307129330b0db0e84c6b3eb1443f8028071998702bfab",
+      "scripts/servo_id.py": "f23007d8e93defc3ee97291da911a2285c74fd31aa3f6760b4763809e7d197aa",
+      "scripts/train_ppo.py": "6ca81da8678e4b9b86a6fc87417c528fb9c46285e28cc85222ab12b7acb66801",
+      "scripts/train_ppo_wsl.sh": "f8f1e94a5a512087b293e48cca78b78441a4841b215847be9e8e9333a7f2ea44",
+      "scripts/trajectories.py": "946ece7c3fb00348b917171391f69f7cfd5ce02b0abfaf8372fadfcbbce5c475",
+      "scripts/tune.py": "31a7b82aa8124d7e12a5732a4655ef67fd87b5ccfd935c67ebbb25f151450fd9",
+      "scripts/view_browser.py": "9a1836ca2bccd7ac10cd537ceef926a4da9dae5a530421fed2d01433a7a0a1dc",
+      "scripts/view_ppo.py": "daf789933ac6851a1b6f3024b1f6a5d67fefebaf8b97ffd5fe11d2c295db8cbb",
+      "scripts/view_ppo_wsl.sh": "1ed03756234cafd7276e236efe24508745de1852359078870c9ff84c4d4c2e75",
+      "ur7e_bench/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "ur7e_bench/constraints.py": "fc5183fa6b7f5043f00a2cdf24a7069fe740084bd06a461017d8d8e271c57545",
+      "ur7e_bench/controllers/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "ur7e_bench/controllers/base.py": "e3df80201a1b445b56e280c6c11c7988c82154b892d08cd9aac9a69719f72964",
+      "ur7e_bench/controllers/classical.py": "275b2c8f58c49473686ee004808170b66515072c27ccda36cfb5e636644114f4",
+      "ur7e_bench/controllers/learned.py": "b64fbc5bdfd91c1d4b3edabf5d7c091d053877852d521a90bd49490dcd4e31a4",
+      "ur7e_bench/controllers/mpc.py": "1ab968725955b089da67090d707c16c37a559d73b641bb76dbb237e3cd675d50",
+      "ur7e_bench/controllers/nmpc.py": "b34505b2ce7c41b76c0410d6a19bfaa65a63fa4071f22794d37247bc01a031b7",
+      "ur7e_bench/env.py": "c98f1d20fbd944593d029d63e33449ef7f282c44d362fade0736a79b3db22416",
+      "ur7e_bench/metrics.py": "936ca0ca8717fec9897bf2a440315b7e33ad4907a4ec74feefcf280740aaa887",
+      "ur7e_bench/model.py": "eb76015d15168677e775a026587cd19c3c77a8bca88bba206b88f3e990eb3e69",
+      "ur7e_bench/policy_interface.py": "9c8879fd52863c2e11a9a88594d214cfd9816f7e8a299b63886f9ab93137fd29",
+      "ur7e_bench/randomization.py": "58b30c620160c9b747c034ad1e8b7e441cf7ffcd6e6326e3899587b7dd32057c",
+      "ur7e_bench/references.py": "3a2c94eda5c6a021c3661b25839f29ab20d21535d94e6191944523106826a299",
+      "ur7e_bench/rl_env.py": "02fe7fee373b7beea4ff3ac1a0d32c4575d3ef9eae4b550bd7cc956d225beca9",
+      "ur7e_bench/tracking_reward.py": "59a8b25fb47b2e9fc2eb392a26be65f59a7ed1d032ce6cfbd4a298c9c206da5c",
+      "sac/controller.py": "8ff6cde5433c1dbe696016d56597d1ca9778fabd66ee4f27eb440316f785f97e",
+      "sac/train.py": "f248265b032de6a348d56f4caeb7598a3e2e165497117b725b5ddb65a4a3d63d",
+      "sac/__init__.py": "f60e212a42cd94175bdd9ab8554a3935dcc91aebd03f86994732251aecb41064"
+    },
+    "packages": {
+      "Farama-Notifications": "0.0.6",
+      "Jinja2": "3.1.6",
+      "alembic": "1.20.1",
+      "mujoco": "4.0.1",
+      "Mako": "1.4.3",
+      "fsspec": "2026.9.0",
+      "PyYAML": "6.0.4",
+      "SQLAlchemy": "2.1.9",
+      "joblib": "1.6.0",
+      "torch": "2.15.0+cpu",
+      "websockets": "17.4",
+      "Pygments": "2.21.0",
+      "tqdm": "4.70.1",
+      "sympy": "1.14.0",
+      "tzdata": "2026.6",
+      "stable_baselines3": "2.9.2",
+      "pillow": "13.0.0",
+      "pluggy": "1.7.0",
+      "filelock": "4.3.1",
+      "iniconfig": "2.3.1",
+      "Werkzeug": "3.1.9",
+      "scipy": "1.18.1",
+      "PyOpenGL": "3.1.10",
+      "networkx": "3.7",
+      "packaging": "26.3",
+      "cloudpickle": "3.1.3",
+      "tensorboard-data-server": "0.7.2",
+      "kiwisolver": "1.5.1",
+      "mujoco-studio-wasm": "4.0.1",
+      "pyparsing": "3.3.3",
+      "MarkupSafe": "3.0.4",
+      "tensorboard": "2.21.0",
+      "grpcio": "1.85.3",
+      "colorlog": "6.12.0",
+      "python-dateutil": "4.0.0",
+      "Markdown": "3.11.3",
+      "fonttools": "4.68.0",
+      "mujoco-core": "4.0.1",
+      "mujoco-studio": "4.0.1",
+      "glfw": "2.11.0",
+      "cycler": "0.12.1",
+      "contourpy": "1.4.0",
+      "pytest": "9.2.0",
+      "protobuf": "7.36.2",
+      "absl-py": "2.5.1",
+      "numpy": "2.5.5",
+      "setuptools": "84.2.1",
+      "osqp": "1.1.3",
+      "matplotlib": "3.11.2",
+      "typing_extensions": "4.16.0",
+      "gymnasium": "1.4.0",
+      "mpmath": "1.3.0",
+      "optuna": "5.1.0"
+    },
+    "standalone_learned_controller": true,
+    "started_at_utc": "2026-11-26T23:13:28.782538+00:00",
+    "sac": {
+      "learning_rate": 0.0003,
+      "buffer_size": 300000,
+      "learning_starts": 5000,
+      "batch_size": 256,
+      "gamma": 0.98,
+      "tau": 0.005,
+      "train_freq": 1,
+      "gradient_steps": -1,
+      "ent_coef": "auto_0.01",
+      "target_entropy": "auto",
+      "target_update_interval": 1,
+      "policy_kwargs": {
+        "net_arch": {
+          "pi": [
+            128,
+            128
+          ],
+          "qf": [
+            128,
+            128
+          ]
+        },
+        "activation_fn": "Tanh",
+        "n_critics": 2
+      }
+    },
+    "initial_actor_log_std": -1.8,
+    "replay_buffer_saved": false
+  },
+  "status": "complete",
+  "checkpoints": [
+    {
+      "path": "/mnt/c/Users/marco/CODE/eecs106a-fa26-final-project/sac/models/circle_seed0/sac_seed0_checkpoints/step0",
+      "validation": {
+        "transitions": 0,
+        "failures": 6,
+        "episodes": 6,
+        "failure_rate": 1.0,
+        "episode_cost": null,
+        "training_episode_cost": 0.07764261772199625,
+        "ppo_episode_cost": 8366376.426177221,
+        "speed_constraint_count": 0,
+        "acceleration_constraint_count": 0,
+        "ee_rmse_mm": 97.24463207458177,
+        "position_mse_m2": 0.009583240235481795,
+        "wall_s": 9.742870260000927
+      }
+    },
+    {
+      "path": "/mnt/c/Users/marco/CODE/eecs106a-fa26-final-project/sac/models/circle_seed0/sac_seed0_checkpoints/step100000",
+      "validation": {
+        "transitions": 100000,
+        "failures": 0,
+        "episodes": 6,
+        "failure_rate": 0.0,
+        "episode_cost": 0.0002189203377578142,
+        "training_episode_cost": 0.0002189203377578142,
+        "ppo_episode_cost": 65502.18920337757,
+        "speed_constraint_count": 0,
+        "acceleration_constraint_count": 393,
+        "ee_rmse_mm": 6.321764764195067,
+        "position_mse_m2": 4.1019360730458486e-05,
+        "wall_s": 1288.6492965880007
+      }
+    },
+    {
+      "path": "/mnt/c/Users/marco/CODE/eecs106a-fa26-final-project/sac/models/circle_seed0/sac_seed0_checkpoints/step200000",
+      "validation": {
+        "transitions": 200000,
+        "failures": 0,
+        "episodes": 6,
+        "failure_rate": 0.0,
+        "episode_cost": 3.488775117483403e-05,
+        "training_episode_cost": 3.488775117483403e-05,
+        "ppo_episode_cost": 0.3488775117483403,
+        "speed_constraint_count": 0,
+        "acceleration_constraint_count": 0,
+        "ee_rmse_mm": 4.4588727746398655,
+        "position_mse_m2": 1.9938322098428937e-05,
+        "wall_s": 2918.131608060001
+      }
+    },
+    {
+      "path": "/mnt/c/Users/marco/CODE/eecs106a-fa26-final-project/sac/models/circle_seed0/sac_seed0_checkpoints/step300000",
+      "validation": {
+        "transitions": 300000,
+        "failures": 0,
+        "episodes": 6,
+        "failure_rate": 0.0,
+        "episode_cost": 3.555431652494149e-05,
+        "training_episode_cost": 3.555431652494149e-05,
+        "ppo_episode_cost": 2000.3555431652496,
+        "speed_constraint_count": 0,
+        "acceleration_constraint_count": 12,
+        "ee_rmse_mm": 4.986622455528681,
+        "position_mse_m2": 2.5159219849536733e-05,
+        "wall_s": 4642.872773065001
+      }
+    },
+    {
+      "path": "/mnt/c/Users/marco/CODE/eecs106a-fa26-final-project/sac/models/circle_seed0/sac_seed0_checkpoints/step400000",
+      "validation": {
+        "transitions": 400000,
+        "failures": 0,
+        "episodes": 6,
+        "failure_rate": 0.0,
+        "episode_cost": 2.406557611320382e-05,
+        "training_episode_cost": 2.406557611320382e-05,
+        "ppo_episode_cost": 500.240655761132,
+        "speed_constraint_count": 0,
+        "acceleration_constraint_count": 3,
+        "ee_rmse_mm": 3.5084082915541823,
+        "position_mse_m2": 1.248482112444668e-05,
+        "wall_s": 6295.359570812001
+      }
+    },
+    {
+      "path": "/mnt/c/Users/marco/CODE/eecs106a-fa26-final-project/sac/models/circle_seed0/sac_seed0_checkpoints/step500000",
+      "validation": {
+        "transitions": 500000,
+        "failures": 0,
+        "episodes": 6,
+        "failure_rate": 0.0,
+        "episode_cost": 3.2701890538505884e-05,
+        "training_episode_cost": 3.2701890538505884e-05,
+        "ppo_episode_cost": 666.9936855720517,
+        "speed_constraint_count": 0,
+        "acceleration_constraint_count": 4,
+        "ee_rmse_mm": 3.730906446936229,
+        "position_mse_m2": 1.443761291938509e-05,
+        "wall_s": 7898.450157630001
+      }
+    },
+    {
+      "path": "/mnt/c/Users/marco/CODE/eecs106a-fa26-final-project/sac/models/circle_seed0/sac_seed0_checkpoints/step600000",
+      "validation": {
+        "transitions": 600000,
+        "failures": 0,
+        "episodes": 6,
+        "failure_rate": 0.0,
+        "episode_cost": 2.2519986537718876e-05,
+        "training_episode_cost": 2.2519986537718876e-05,
+        "ppo_episode_cost": 1333.5585331987106,
+        "speed_constraint_count": 0,
+        "acceleration_constraint_count": 8,
+        "ee_rmse_mm": 2.9490045403818232,
+        "position_mse_m2": 8.789522210348726e-06,
+        "wall_s": 9709.054107523
+      }
+    },
+    {
+      "path": "/mnt/c/Users/marco/CODE/eecs106a-fa26-final-project/sac/models/circle_seed0/sac_seed0_checkpoints/step700000",
+      "validation": {
+        "transitions": 700000,
+        "failures": 0,
+        "episodes": 6,
+        "failure_rate": 0.0,
+        "episode_cost": 2.1793983624733475e-05,
+        "training_episode_cost": 2.1793983624733475e-05,
+        "ppo_episode_cost": 333.5512731695806,
+        "speed_constraint_count": 0,
+        "acceleration_constraint_count": 2,
+        "ee_rmse_mm": 2.355724272175993,
+        "position_mse_m2": 5.608973550589414e-06,
+        "wall_s": 11621.303988073
+      }
+    },
+    {
+      "path": "/mnt/c/Users/marco/CODE/eecs106a-fa26-final-project/sac/models/circle_seed0/sac_seed0_checkpoints/step800000",
+      "validation": {
+        "transitions": 800000,
+        "failures": 0,
+        "episodes": 6,
+        "failure_rate": 0.0,
+        "episode_cost": 2.1993359006895658e-05,
+        "training_episode_cost": 2.1993359006895658e-05,
+        "ppo_episode_cost": 1166.8866002567354,
+        "speed_constraint_count": 0,
+        "acceleration_constraint_count": 7,
+        "ee_rmse_mm": 2.543198191200881,
+        "position_mse_m2": 6.524506967445465e-06,
+        "wall_s": 13480.559621203
+      }
+    },
+    {
+      "path": "/mnt/c/Users/marco/CODE/eecs106a-fa26-final-project/sac/models/circle_seed0/sac_seed0_checkpoints/step900000",
+      "validation": {
+        "transitions": 900000,
+        "failures": 0,
+        "episodes": 6,
+        "failure_rate": 0.0,
+        "episode_cost": 2.0376753108095725e-05,
+        "training_episode_cost": 2.0376753108095725e-05,
+        "ppo_episode_cost": 1166.8704341977477,
+        "speed_constraint_count": 0,
+        "acceleration_constraint_count": 7,
+        "ee_rmse_mm": 2.476366277160141,
+        "position_mse_m2": 6.1915481230258134e-06,
+        "wall_s": 15254.712024421999
+      }
+    },
+    {
+      "path": "/mnt/c/Users/marco/CODE/eecs106a-fa26-final-project/sac/models/circle_seed0/sac_seed0_checkpoints/step1000000",
+      "validation": {
+        "transitions": 1000000,
+        "failures": 0,
+        "episodes": 6,
+        "failure_rate": 0.0,
+        "episode_cost": 7.777879398540168e-05,
+        "training_episode_cost": 7.777879398540168e-05,
+        "ppo_episode_cost": 6667.444454606521,
+        "speed_constraint_count": 0,
+        "acceleration_constraint_count": 40,
+        "ee_rmse_mm": 6.935437569329099,
+        "position_mse_m2": 4.8498316384161805e-05,
+        "wall_s": 16968.233972868
+      }
+    }
+  ],
+  "best": {
+    "transitions": 700000,
+    "failures": 0,
+    "episodes": 6,
+    "failure_rate": 0.0,
+    "episode_cost": 2.1793983624733475e-05,
+    "training_episode_cost": 2.1793983624733475e-05,
+    "ppo_episode_cost": 333.5512731695806,
+    "speed_constraint_count": 0,
+    "acceleration_constraint_count": 2,
+    "ee_rmse_mm": 2.355724272175993,
+    "position_mse_m2": 5.608973550589414e-06,
+    "wall_s": 11621.303988073
+  },
+  "budget": {
+    "transitions": 1000000,
+    "stream_steps": 9993142,
+    "physics_steps": 19986284,
+    "simulated_time_s": 19986.284,
+    "completed_or_failed_episodes": 8748,
+    "failed_episodes": 200,
+    "speed_constraint_count": 0,
+    "acceleration_constraint_count": 61590,
+    "constraint_penalty_total": 549796400.0,
+    "wall_s": 16968.474002078,
+    "validation_wall_s": 87.8379586420051,
+    "training_wall_s": 16880.636043435996,
+    "validation_episodes": 66,
+    "validation_stream_steps": 281260,
+    "validation_simulated_time_s": 562.52
+  }
+}

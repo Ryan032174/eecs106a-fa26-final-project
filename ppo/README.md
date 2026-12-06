@@ -32,3 +32,57 @@ their original paths as experiment provenance; new runs record current paths.
 
 The frozen protocol is in [PPO benchmark protocol](../docs/PPO_BENCHMARK.md).
 The earlier experiment is in [the historical reward report](../docs/CURRENT_PPO_REWARDS.md).
+
+## Sequential benchmark queue
+
+`benchmark.py` plans figure-eight/position and wrist/pose for seeds 0/1/2,
+3,000,000 transitions each: six sequential runs and 18,000,000 transitions.
+It uses the existing v1 interface, default shaped reward and exact-objective
+checkpoint selection. Four environments with 1,000 rollout steps make the
+transition budget exact. Creating a plan does not start training.
+
+```powershell
+python -B ppo/benchmark.py plan
+python -B ppo/benchmark.py status
+# Explicitly register and start the queue on this Windows/WSL machine:
+& ./ppo/schedule_benchmark.ps1
+```
+
+The Windows task is `EECS106A-PPO-Frozen-Benchmark`. Its logs and pinned plan
+are under `ppo/logs/frozen_benchmark/`, models under
+`ppo/models/frozen/<task>_<cost>/`, and new evaluation reports under
+`ppo/reports/frozen/`. Source/gain checksums, an exclusive queue lock, exact
+completion checks and overwrite protection guard each run. Policies and
+normalization files stay in the ignored model directory. The original result
+tables are preserved; evaluation uses `scripts/evaluate_velocity.py` and the
+existing mean-over-plants, median-over-three-seeds failure rule.
+
+The queue uses `PPO_PYTHON` or `$HOME/.venvs/eecs106a-fa26-final-project/bin/python`
+in WSL Ubuntu. Scheduling runs on the machine executing the PowerShell script;
+there is no remote training service. Registering a task is an explicit action,
+independent of installing or merging these scripts.
+
+## Additional reward studies and diagnostics
+
+Integration's existing `--reward tracking` retains its original joint/TCP/velocity
+bonuses. The local shared-cost study uses the distinct `--reward tracking_shared_cost`
+mode: 20 mm and 3 mm exponential bonuses on the shared stream cost, without raw
+joint/velocity bonuses. The default remains `shaped`, and selection/scoring use
+the exact shared objective for every mode. Historical local study artifacts
+called the shared-cost variant `tracking`; their source snapshots and
+`shared-cost-multiscale-v1` profile distinguish them from integration's results.
+
+`train_reward_variant.py --reward tracking_1mm_bonus` adds a separately balanced
+1 mm bonus, with 0.75/0.5/0.25 broad/mid/fine weights and bounded effort/smoothness
+regularization. It reuses standard PPO updates and the original simulator;
+`reward_catalog.py` records all three study definitions and signal checks.
+`figure8_reward_study.py` records the single-seed 1M pilot and scores selected
+checkpoints through `score_reward_variant.py` / `scripts/evaluate_velocity.py`.
+Study results remain separate from the frozen tables, with failures, constraints,
+normalization pairs and selected/final checkpoints retained.
+
+`--ppo-profile precision` is an additional PPO-only optimizer option with a
+smaller actor learning rate and an independent critic update. Standard PPO
+remains the default. Its reward, observations, action mapping, failure guards
+and exact checkpoint selection are unchanged; the profile is recorded for
+comparison. These scripts do not launch a training queue on import or merge.

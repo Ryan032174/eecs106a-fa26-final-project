@@ -80,9 +80,9 @@ class URTrackingEnv(gym.Env):
         self.task, self.cost = task, cost
         self.ori_lever_m = 0.1 if cost == "pose" else 0.0
         self.reward_scale = reward_scale
-        if reward_mode not in ("shaped", "exact", "tracking"):
-            raise ValueError("reward_mode must be 'shaped', 'exact' or 'tracking'")
-        if reward_mode == "tracking" and residual_base is not None:
+        if reward_mode not in ("shaped", "exact", "tracking", "tracking_shared_cost"):
+            raise ValueError("unknown reward_mode: expected shaped, exact, tracking or tracking_shared_cost")
+        if reward_mode in ("tracking", "tracking_shared_cost") and residual_base is not None:
             raise ValueError("reward_mode='tracking' is the direct-PPO tracking reward; not for residual RL")
         self.reward_mode = reward_mode
         self.constraint_penalty_weight = constraint_penalty_weight
@@ -306,6 +306,10 @@ class URTrackingEnv(gym.Env):
             reward = -self.reward_scale * step_objective - penalty - failure_penalty
         elif self.reward_mode == "tracking":
             reward = self.tracking_reward(self.prev_action, previous_action, count, violations, failed)
+        elif self.reward_mode == "tracking_shared_cost":
+            from .tracking_reward import multiscale_tracking_reward
+            reward = multiscale_tracking_reward(interval_cost / count if count else 0.0,
+                                               count / STREAM_HZ, violations, failed)
         else:
             reward = self.shaped_reward(interval_cost / count if count else 0.0, violations, failed)
         info = {"cost": interval_cost / count if count else 0.0,

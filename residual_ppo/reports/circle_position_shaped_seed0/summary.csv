@@ -1,0 +1,17 @@
+scenario,controller,speed,episodes,failures,ee_rmse_mm,ori_rms_deg,ppo_episode_cost,speed_violations,acceleration_violations
+held-out randomized plants,PID+ModelFF (feasible ref),0.25,4,0,0.1041106461223291,0.014797333181208319,0.0006797343664911446,0,0
+held-out randomized plants,PID+ModelFF (feasible ref),0.5,4,0,0.15388951731961747,0.021739079416679134,0.000826658600295096,0,0
+held-out randomized plants,PID+ModelFF (feasible ref),0.75,4,0,0.1898758900427441,0.02650641211280298,0.0009753210384660026,0,0
+held-out randomized plants,PID+ModelFF (feasible ref),1.0,4,0,0.21991697676774682,0.030537672159805112,0.001131630307110535,0,0
+held-out randomized plants,PPO residual,0.25,4,0,0.08950855224858936,0.02788453034162916,0.0006810104360724861,0,0
+held-out randomized plants,PPO residual,0.5,4,0,0.10485784605549492,0.02117731623411673,0.000732917619530537,0,0
+held-out randomized plants,PPO residual,0.75,4,0,0.12775988609139,0.025304913054880397,0.000817298880801222,0,0
+held-out randomized plants,PPO residual,1.0,4,0,0.1509187361767615,0.028530382462059047,0.0009242028740872657,0,0
+unmodeled +2 kg payload (out of distribution),PID+ModelFF (feasible ref),0.25,1,0,0.1941649457395195,0.027756807335420262,0.0022764217592508144,0,0
+unmodeled +2 kg payload (out of distribution),PID+ModelFF (feasible ref),0.5,1,0,0.27499327226865466,0.03968276979247868,0.0027035090620157127,0,0
+unmodeled +2 kg payload (out of distribution),PID+ModelFF (feasible ref),0.75,1,0,0.3308532943238314,0.04845817170806158,0.0030921497504278746,0,0
+unmodeled +2 kg payload (out of distribution),PID+ModelFF (feasible ref),1.0,1,0,0.3777699159326198,0.05639681084280216,0.0034846253636073433,0,0
+unmodeled +2 kg payload (out of distribution),PPO residual,0.25,1,0,0.15577481848814279,0.03654639710139548,0.0021772747252496527,0,0
+unmodeled +2 kg payload (out of distribution),PPO residual,0.5,1,0,0.2001853922060222,0.03331967149395994,0.002392120478448441,0,0
+unmodeled +2 kg payload (out of distribution),PPO residual,0.75,1,0,0.23880797287751948,0.039055147162565994,0.0026230824403143138,0,0
+unmodeled +2 kg payload (out of distribution),PPO residual,1.0,1,0,0.27038700787955355,0.044781517292955195,0.002856780430250593,0,0

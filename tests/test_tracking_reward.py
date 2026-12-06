@@ -3,7 +3,32 @@ import numpy as np
 import pytest
 
 from ur7e_bench.tracking_reward import (FAILURE_TERMINAL_COST, MAX_DECISION_COST,
-                                        tracking_reward, pure_tracking_reward)
+                                        tracking_reward, pure_tracking_reward, multiscale_tracking_reward)
+
+
+def test_shared_cost_tracking_reward_has_broad_and_fine_signal_and_bounded_failure():
+    reward = multiscale_tracking_reward
+    assert reward(0, .02) == pytest.approx(1.5)
+    assert 0 < reward(.02**2, .02) < reward(.003**2, .02) < reward(.001**2, .02) < 1.5
+    assert reward(.001**2, .02) - reward(.003**2, .02) > .2
+    assert reward(0, .004) == pytest.approx(.3)
+    assert 0 < reward(0, .02, violation_count=12) < reward(0, .02, violation_count=1) < 1.5
+    assert reward(np.nan, .02, failed=True) == -5
+    for cost in (-1, np.inf, np.nan):
+        with pytest.raises(ValueError):
+            reward(cost, .02)
+
+
+def test_tracking_pose_reward_retains_shared_orientation_cost():
+    from ur7e_bench.metrics import stream_cost
+    angle = .2
+    rotation = np.array([[np.cos(angle), -np.sin(angle), 0],
+                         [np.sin(angle), np.cos(angle), 0], [0, 0, 1]])
+    kwargs = dict(tcp_R=rotation, tcp_R_ref=np.eye(3))
+    position = stream_cost(np.zeros(3), np.zeros(3), np.zeros(6), ori_lever_m=0, **kwargs)
+    pose = stream_cost(np.zeros(3), np.zeros(3), np.zeros(6), ori_lever_m=.1, **kwargs)
+    assert position == 0 and pose > 0
+    assert multiscale_tracking_reward(pose, .02) < multiscale_tracking_reward(position, .02)
 
 
 def test_pure_ppo_reward_is_dense_bounded_and_rewards_tracking_moving_targets():

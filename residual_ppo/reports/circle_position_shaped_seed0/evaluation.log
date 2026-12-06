@@ -1,0 +1,11 @@
+WARNING: All log messages before absl::InitializeLog() is called are written to STDERR
+I0000 00:00:1796352222.741343   37809 cudart_stub.cc:31] Could not find cuda drivers on your machine, GPU will not be used.
+Gym has been unmaintained since 2022 and does not support NumPy 2.0 amongst other critical functionality.
+Please upgrade to Gymnasium, the maintained drop-in replacement of Gym, or contact the authors of your software and request that they upgrade.
+See the migration guide at https://gymnasium.farama.org/introduction/migration_guide/ for additional information.
+held-out randomized plants PID+ModelFF (feasible ref) pos mm ['0.10', '0.15', '0.19', '0.22'] ori deg ['0.01', '0.02', '0.03', '0.03']
+held-out randomized plants PPO residual pos mm ['0.09', '0.10', '0.13', '0.15'] ori deg ['0.03', '0.02', '0.03', '0.03']
+unmodeled +2 kg payload (out of distribution) PID+ModelFF (feasible ref) pos mm ['0.19', '0.27', '0.33', '0.38'] ori deg ['0.03', '0.04', '0.05', '0.06']
+unmodeled +2 kg payload (out of distribution) PPO residual pos mm ['0.16', '0.20', '0.24', '0.27'] ori deg ['0.04', '0.03', '0.04', '0.04']
+failed episodes (controller, reason): count = none
+saved results/metrics_velocity_circle_position_shaped_residual_seed0.csv and results/rmse_vs_speed_velocity_circle_position_shaped_residual_seed0.png

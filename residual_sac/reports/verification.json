@@ -1,0 +1,147 @@
+{
+  "purpose": "Correctness checks only; not trained-model performance",
+  "full_budget_training_started": false,
+  "full_budget_models_published": false,
+  "regression_tests": {
+    "command": "python -m pytest -q tests/test_residual_sac.py tests/test_residual_ppo.py tests/test_sac_training.py tests/test_sac_throughput.py tests/test_rl_results.py tests/test_metrics.py --tb=short",
+    "passed": 58
+  },
+  "followup_tests": {
+    "command": "python -m pytest -q tests/test_rl_results.py tests/test_residual_sac.py -k 'not real_sac_updates' --tb=short",
+    "passed": 12,
+    "deselected": 4,
+    "unique_passed_tests_across_runs": 60
+  },
+  "preflight": {
+    "configurations": 4,
+    "complete_speed_episodes": 24,
+    "all_passed": true,
+    "check": "Zero residual: exact shared objective and final joint states match the embedded tuned base",
+    "task_cost_rewards": [
+      {
+        "task": "figure8",
+        "cost": "position",
+        "reward": "shaped",
+        "speeds": [
+          0.25,
+          0.4,
+          0.55,
+          0.7,
+          0.85,
+          1.0
+        ]
+      },
+      {
+        "task": "figure8",
+        "cost": "position",
+        "reward": "tracking",
+        "speeds": [
+          0.25,
+          0.4,
+          0.55,
+          0.7,
+          0.85,
+          1.0
+        ]
+      },
+      {
+        "task": "wrist",
+        "cost": "pose",
+        "reward": "shaped",
+        "speeds": [
+          0.25,
+          0.4,
+          0.55,
+          0.7,
+          0.85,
+          1.0
+        ]
+      },
+      {
+        "task": "wrist",
+        "cost": "pose",
+        "reward": "tracking",
+        "speeds": [
+          0.25,
+          0.4,
+          0.55,
+          0.7,
+          0.85,
+          1.0
+        ]
+      }
+    ]
+  },
+  "cli_smoke_runs": [
+    {
+      "task": "figure8",
+      "cost": "position",
+      "reward": "shaped",
+      "status": "complete",
+      "transitions": 64,
+      "gradient_updates": 64,
+      "selected_transitions": 0,
+      "base_gains_sha256": "556120c170ec23c95bf016d895686f58e02b8751199f86f8ebb488541b7298d3"
+    },
+    {
+      "task": "wrist",
+      "cost": "pose",
+      "reward": "shaped",
+      "status": "complete",
+      "transitions": 64,
+      "gradient_updates": 64,
+      "selected_transitions": 32,
+      "base_gains_sha256": "732d53bf72d83b9d4f3adf7608d74f9e8056ab817a399845a3ea222c35179000"
+    },
+    {
+      "task": "figure8",
+      "cost": "position",
+      "reward": "tracking",
+      "status": "complete",
+      "transitions": 64,
+      "gradient_updates": 64,
+      "selected_transitions": 64,
+      "base_gains_sha256": "556120c170ec23c95bf016d895686f58e02b8751199f86f8ebb488541b7298d3"
+    },
+    {
+      "task": "wrist",
+      "cost": "pose",
+      "reward": "tracking",
+      "status": "complete",
+      "transitions": 64,
+      "gradient_updates": 64,
+      "selected_transitions": 32,
+      "base_gains_sha256": "732d53bf72d83b9d4f3adf7608d74f9e8056ab817a399845a3ea222c35179000"
+    }
+  ],
+  "paired_evaluator": {
+    "figure8": {
+      "episodes": 40,
+      "baseline_episode_matches": 20,
+      "max_absolute_difference": {
+        "ee_rmse_mm": 0.0,
+        "ori_rms_deg": 0.0,
+        "episode_cost": 0.0,
+        "ppo_episode_cost": 0.0,
+        "speed_constraint_count": 0.0,
+        "acceleration_constraint_count": 0.0,
+        "completion_frac": 0.0
+      }
+    },
+    "wrist": {
+      "episodes": 40,
+      "baseline_episode_matches": 20,
+      "max_absolute_difference": {
+        "ee_rmse_mm": 0.0,
+        "ori_rms_deg": 0.0,
+        "episode_cost": 0.0,
+        "ppo_episode_cost": 0.0,
+        "speed_constraint_count": 0.0,
+        "acceleration_constraint_count": 0.0,
+        "completion_frac": 0.0
+      }
+    }
+  },
+  "benchmark_commit": "db1c4a7525774cb225ba3e254cd31735775568cb",
+  "note": "The 64-step runs exercise training/checkpoint I/O. Paired evaluation uses their selected checkpoints. The figure8 shaped checkpoint selected step zero; no full-budget residual SAC result is claimed."
+}
