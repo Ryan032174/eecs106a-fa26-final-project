@@ -14,6 +14,7 @@ then scores it with the node's hardware_metrics. Use it
     python scripts/hw_rehearse.py --controller PPO --policy-file hardware/ppo_tracking_figure8_position_seed0.npz
     python scripts/hw_rehearse.py --controller "PPO residual" --policy-file hardware/residual_figure8_position_seed0.npz
     python scripts/hw_rehearse.py --all --speed 0.25        # the hardware shortlist, one line each
+    python scripts/hw_rehearse.py --all --task figure8_tuck # the same, figure-8 around the lab tuck pose
 """
 from __future__ import annotations
 
@@ -49,7 +50,9 @@ class Log:
 
 
 def rehearse(name, *, gains_file="", policy_file="", seed=0, task="figure8", speed=0.25, rate_hz=100.0,
-             payload=0.0, v_max=1.0, a_max=3.0, error_abort=0.15, sim_seed=0, quiet=False):
+             payload=0.0, v_max=1.0, a_max=3.0, error_abort=0.15, sim_seed=0, quiet=False, slider=1.0):
+    """slider: the pendant speed slider, which multiplies every velocity command the arm gets
+    (step tests on r2d2, Dec 4: measured speed / command = 0.20, 0.40, 0.60 at 20/40/60 %)."""
     from ur7e_bench.env import MEASURED_JOINT_NOISE_STD, UREnv
     from ur7e_bench.model import PlantParams
     from ur7e_bench.references import TASKS
@@ -75,7 +78,7 @@ def rehearse(name, *, gains_file="", policy_file="", seed=0, task="figure8", spe
         for k in range(n):
             u = session.step(k / rate_hz, obs.q, obs.qd, 1.0 / rate_hz)
             for _ in range(per):
-                env._stream_step(u)
+                env._stream_step(slider * u)
             obs = env._obs()
     except AbortRun as exc:
         aborted = str(exc)
@@ -86,7 +89,7 @@ def rehearse(name, *, gains_file="", policy_file="", seed=0, task="figure8", spe
     return dict(controller=name, aborted=aborted, ee_rmse_mm=m["ee_rmse_mm"], ee_peak_mm=m["ee_peak_mm"],
                 ori_rms_deg=m["ori_rms_deg"], max_cmd=float(np.max(np.abs(data["cmd"]))),
                 compute_ms_p99=1e3 * float(np.percentile(comp, 99)) if comp.size else 0.0,
-                period_ms=1e3 / rate_hz, wall_s=wall)
+                period_ms=1e3 / rate_hz, wall_s=wall, data=data, ref=ref)
 
 
 SHORTLIST = [("PID+g", "gains"), ("PID+ModelFF (feasible ref)", "gains"), ("MPC (feasible ref)", "gains"),
@@ -107,6 +110,7 @@ def main():
     ap.add_argument("--payload", type=float, default=0.0)
     ap.add_argument("--v-max", type=float, default=1.0)
     ap.add_argument("--a-max", type=float, default=3.0, help="node acceleration limit (0.4x needs 6.0)")
+    ap.add_argument("--slider", type=float, default=1.0, help="pendant speed slider fraction (scales every command)")
     args = ap.parse_args()
 
     jobs = []
@@ -120,12 +124,12 @@ def main():
     else:
         jobs.append((args.controller, args.policy_file))
     print(f"rehearsal: {args.task} at {args.speed}x, node loop {args.rate_hz:.0f} Hz, v_max {args.v_max} rad/s, "
-          f"payload +{args.payload:g} kg (L2 position error)")
+          f"payload +{args.payload:g} kg, slider {args.slider:g} (L2 position error)")
     for name, policy in jobs:
         try:
             r = rehearse(name, gains_file=args.gains_file, policy_file=policy, seed=args.tuning_seed,
                          task=args.task, speed=args.speed, rate_hz=args.rate_hz, payload=args.payload,
-                         v_max=args.v_max, a_max=args.a_max, quiet=args.all)
+                         v_max=args.v_max, a_max=args.a_max, quiet=args.all, slider=args.slider)
         except (ValueError, KeyError) as exc:
             print(f"{name:28s} ERROR: {exc}")
             continue

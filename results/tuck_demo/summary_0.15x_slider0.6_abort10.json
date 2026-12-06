@@ -1,0 +1,54 @@
+{
+ "speed": 0.15,
+ "slider": 0.6,
+ "error_abort": 10.0,
+ "rate_hz": 100.0,
+ "a_max": 3.0,
+ "rows": [
+  {
+   "controller": "MPC (feasible ref)",
+   "aborted": "",
+   "ee_rmse_mm": 0.18722978854349379,
+   "ee_peak_mm": 0.7087076986737583,
+   "ori_rms_deg": 0.024639755018368344,
+   "max_cmd": 0.5723404837921984,
+   "compute_ms_p99": 1.7108488171652434,
+   "period_ms": 10.0,
+   "wall_s": 2.509391614999913,
+   "label": "MPC (feasible ref)",
+   "task": "figure8_tuck",
+   "gains_file": "results/tuned_gains_velocity_dr.json",
+   "policy_file": ""
+  },
+  {
+   "controller": "PID+g",
+   "aborted": "",
+   "ee_rmse_mm": 0.20702963842751407,
+   "ee_peak_mm": 0.5594370221430354,
+   "ori_rms_deg": 0.02163670700634105,
+   "max_cmd": 0.574837597903778,
+   "compute_ms_p99": 0.13828383540385408,
+   "period_ms": 10.0,
+   "wall_s": 0.8615280419980991,
+   "label": "PID+g",
+   "task": "figure8_tuck",
+   "gains_file": "results/hardware_variants/pidg_ki_quarter.json",
+   "policy_file": ""
+  },
+  {
+   "controller": "PPO",
+   "aborted": "",
+   "ee_rmse_mm": 19.173484945562365,
+   "ee_peak_mm": 38.041143094075075,
+   "ori_rms_deg": 17.26269555424341,
+   "max_cmd": 0.4584897255509084,
+   "compute_ms_p99": 0.916857474949209,
+   "period_ms": 10.0,
+   "wall_s": 1.3923528309969697,
+   "label": "PPO",
+   "task": "figure8_tuck",
+   "gains_file": "",
+   "policy_file": "hardware/ppo_tracking_figure8_position_seed0.npz"
+  }
+ ]
+}

@@ -353,7 +353,7 @@ def test_wrist_task_is_hard_but_kinematically_consistent():
     """The hard task holds pose exactly in IK, starts and ends at rest, stays near the
     wrist singularity, and its joint reference exceeds the speed limit only at high speed."""
     slow, fast = wrist_sweep(speed=0.25), wrist_sweep(speed=1.0)
-    assert set(TASKS) == {"circle", "figure8", "wrist"}
+    assert set(TASKS) == {"circle", "figure8", "figure8_tuck", "wrist"}
     assert slow.limit_ratio < 1.0 < fast.limit_ratio
     m = build_model(NOMINAL)
     d = mujoco.MjData(m)
@@ -1283,3 +1283,27 @@ def test_find_policy_dir_filters_and_refuses_ties(tmp_path):
     with pytest.raises(fp.Ambiguous) as e:          # results/checks/ is skipped; two folders tie with 2 seeds
         fp.find("wrist", "pose", root=tmp_path, feasible_ref=True)
     assert sorted(d.name for d, _ in e.value.candidates) == ["feas_10m", "feas_3m"]
+
+
+def test_figure8_tuck_is_the_benchmark_figure8_moved_to_the_tuck_pose():
+    """Task figure8_tuck: same path shape, timing and tool-down orientation as figure8, but it
+    starts at rest at the lab tuck pose (so the arm needs no staged move from tuck)."""
+    from ur7e_bench.model import TUCK_Q, VELOCITY_LIMITS
+    home, tuck = TASKS["figure8"](speed=0.25), TASKS["figure8_tuck"](speed=0.25)
+    assert tuck.name == "figure8_tuck_x0.25"
+    np.testing.assert_allclose(tuck.q[0], TUCK_Q, atol=1e-9)
+    # like figure8 it ends at rest but not where it started (the speed ramps shorten the total phase):
+    # the end is close enough to the start that the next run's own move to the start (<= 0.3 rad) brings it back
+    assert np.abs(tuck.q[-1] - TUCK_Q).max() < 0.3
+    assert not tuck.qd[0].any() and not tuck.qd[-1].any()
+    np.testing.assert_allclose(tuck.t, home.t)
+    np.testing.assert_allclose(tuck.p - tuck.p[0], home.p - home.p[0], atol=1e-12)
+    assert np.abs(tuck.R[:, 2] - home.R[:, 2]).max() < 0.05          # tool points down at both
+    assert np.all(np.abs(TASKS["figure8_tuck"](speed=1.0).qd).max(axis=0) < VELOCITY_LIMITS)
+    m = build_model(NOMINAL)
+    d = mujoco.MjData(m)
+    sid = m.site("tcp").id
+    for k in range(0, len(tuck.t), 500):
+        d.qpos[:] = tuck.q[k]
+        mujoco.mj_kinematics(m, d)
+        assert np.linalg.norm(d.site_xpos[sid] - tuck.p[k]) < 1e-6
