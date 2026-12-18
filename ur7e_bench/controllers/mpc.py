@@ -13,8 +13,8 @@ solves one small convex QP (OSQP) over a horizon of N steps:
          |wv (u_k - v_k)| <= servo acceleration limit
 
 and applies u_0 (receding horizon). The references over the horizon come from
-the shared Reference.preview, so MPC sees exactly the preview the RL policy sees
-(N = PREVIEW_H at CONTROL_HZ by default).
+the shared Reference.preview (N = PREVIEW_H at CONTROL_HZ by default). MPC also
+uses future velocities, whereas the preserved PPO input contains future positions.
 
 Offset-free extension (offset_free=True, default): the model gets a constant
 per-joint input offset delta,  v_dot = wv * (u + delta - v).  Each step the
@@ -38,7 +38,7 @@ import osqp
 import scipy.linalg
 import scipy.sparse as sp
 
-from ..env import SERVO_ACC_LIMIT, SERVO_BANDWIDTH, VELOCITY_CMD_LIMIT
+from ..constraints import SERVO_ACC_LIMIT, SERVO_BANDWIDTH, VELOCITY_CMD_LIMIT
 from .base import Controller
 
 N_JOINTS = 6
@@ -115,6 +115,11 @@ class VelocityMPC(Controller):
                           verbose=False, warm_starting=True, polishing=False,
                           eps_abs=1e-6, eps_rel=1e-6, max_iter=4000)
         self.fail_count = 0
+
+    def notify_sent(self, u):
+        """The command actually sent (after an outside limiter, e.g. the hardware session):
+        the offset observer must predict with it, not with this controller's own output."""
+        self.u_prev = np.asarray(u, dtype=float).copy()
 
     def _update_offset(self, q, v):
         """One-step-ahead velocity prediction error -> input-offset estimate."""

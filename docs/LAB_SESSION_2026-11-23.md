@@ -69,9 +69,9 @@ Enter the container and check the robot setup:
 
 ```bash
 distrobox enter ros2
-echo $EE106_UR_ROBOT_NAME: r2d2
-echo $EE106_UR_ROBOT_IP: 192.168.1.101
-echo $ROS_DISTRO: humble
+echo $EE106_UR_ROBOT_NAME   # expect: r2d2
+echo $EE106_UR_ROBOT_IP     # expect: 192.168.1.101
+echo $ROS_DISTRO           # expect: humble
 mkdir -p ~/lab_1123 && cd ~/lab_1123
 ```
 
@@ -151,7 +151,7 @@ Nobody touches the arm or the table during this step. In terminal 2:
 ros2 topic echo /joint_states > joint_states_still.txt
 ```
 
-Wait **20 seconds**, then press **Ctrl+C**. Ctrl+C lets the file finish writing; closing the window would not.
+Wait **at least 20 seconds** (the Nov 23 recording ran 62 s), then press **Ctrl+C**. Ctrl+C lets the file finish writing; closing the window would not.
 
 Check the file is not empty:
 
@@ -219,7 +219,7 @@ ls -l pose_*_joints.txt
 
 You should see 5 files, none of size 0.
 
-You don't need to fill in the CSV at the lab. Send Claude the five joint files and the five tf2_echo photos, and Claude will build the CSV and run the check.
+You don't need to fill in the CSV at the lab. Send Ryan the five joint files and the five tf2_echo photos, and he will build the CSV and run the check.
 
 ---
 
@@ -267,13 +267,13 @@ ls -l lab_1123.tgz
 
 ---
 
-## What to send Claude afterwards
+## What to send Ryan afterwards
 
 - `lab_1123.tgz` (or the text files inside it, including the `.urdf` if found)
 - the photos: pendant screens, gripper label, the `/joint_states` rate, and the 5 tf2_echo printouts
 - the staff answers to section E, and to section D if you asked
 
-Claude will then:
+Ryan will then:
 
 - write the ROS recorder script using the real topic names;
 - replace the simulator's sensor-noise placeholder with the measured value;

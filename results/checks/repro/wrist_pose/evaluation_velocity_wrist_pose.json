@@ -1,0 +1,64 @@
+{
+  "mode": "velocity",
+  "task": "wrist",
+  "cost": "pose",
+  "cost_protocol": "stream-cost-v1",
+  "constraint_penalty_weight": 1000.0,
+  "gains_file": "tuned_gains_velocity_dr_wrist_pose.json",
+  "ppo_dir": "results/ppo_tracking_wrist_pose",
+  "residual_dir": "results/ppo_residual2_wrist_pose",
+  "gains_sha256": "732d53bf72d83b9d4f3adf7608d74f9e8056ab817a399845a3ea222c35179000",
+  "ppo_seeds": [
+    0,
+    1,
+    2
+  ],
+  "residual_seeds": [
+    0,
+    1,
+    2
+  ],
+  "sac_seeds": [
+    0,
+    1,
+    2
+  ],
+  "sac_dir": "sac/models/tracking_wrist",
+  "sac_experimental": false,
+  "sac_checkpoints": {
+    "0": {
+      "timesteps": 400000,
+      "policy_sha256": "f4b90efd1a484f0c3031c876ccd02ac722633863e8b7138014b0c50a8a28526e",
+      "training_git_commit": "c207427db206cd490fc9351ea03287738ac7e0e8",
+      "benchmark_profile": "integration-shared-v1",
+      "experimental_reward": null
+    },
+    "1": {
+      "timesteps": 300000,
+      "policy_sha256": "1d904ab182f6bf183d1d82876662d68079ec75c7928e82a4f7957996d60e72b1",
+      "training_git_commit": "c207427db206cd490fc9351ea03287738ac7e0e8",
+      "benchmark_profile": "integration-shared-v1",
+      "experimental_reward": null
+    },
+    "2": {
+      "timesteps": 400000,
+      "policy_sha256": "a249c7e7c48c67be23e7dd9da49a9096f338b4cfff73e676b6f55f39129c524b",
+      "training_git_commit": "c207427db206cd490fc9351ea03287738ac7e0e8",
+      "benchmark_profile": "integration-shared-v1",
+      "experimental_reward": null
+    }
+  },
+  "heldout_seed": 9999,
+  "heldout_plants": 4,
+  "speeds": [
+    0.25,
+    0.5,
+    0.75,
+    1.0
+  ],
+  "noise_seed_offset": 0,
+  "sensor_noise_std": 1.5e-05,
+  "ood_payload_kg": 2.0,
+  "episodes": 180,
+  "failed_episodes": 10
+}

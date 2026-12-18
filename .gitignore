@@ -2,14 +2,27 @@ models/ur5e/_generated*.xml
 results/_tmp_*
 third_party/
 __pycache__/
+ros2/build/
+ros2/install/
+ros2/log/
 .pytest_cache/
+pytest-cache-files-*/
 *.pyc
 .venv/
+.venv-wsl/
 results/ppo_*
 *.zip
 *.tgz
 *.tar.gz
 *.pdf
+*.pkl
+*.pt
+*.pth
+*.ckpt
+
+# Explicitly published policies are verified against trained_models/catalog.json.
+!trained_models/**/*.zip
+!trained_models/**/*.pkl
 
 # Editors / OS
 .vscode/
@@ -19,3 +32,30 @@ Thumbs.db
 desktop.ini
 .ipynb_checkpoints/
 results/logs/
+results/*.partial.json
+team.bundle
+*.bundle
+results/tensorboard/
+results/videos/
+hardware/
+
+# Local RL artifacts; sources and model placeholders stay versioned.
+ppo/logs/
+ppo/models/**
+!ppo/models/.gitkeep
+sac/logs/
+sac/models/**
+!sac/models/.gitkeep
+results/reproduced/
+
+# never committed (check_commit.py blocks them too)
+*.npz
+.env
+.env.*
+*.env
+
+# Residual SAC sources and curated reports stay versioned; runs stay local.
+residual_sac/models/**
+!residual_sac/models/.gitkeep
+residual_sac/logs/
+residual_sac/run_plan.json

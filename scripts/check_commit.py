@@ -14,6 +14,8 @@ Exit code 1 = blocked (commit aborted), 0 = OK.
 from __future__ import annotations
 
 import re
+import hashlib
+import json
 import subprocess
 import sys
 from pathlib import Path
@@ -40,23 +42,32 @@ def candidate_files(check_all: bool) -> list[str]:
     return git("diff", "--cached", "--name-only", "--diff-filter=ACMR")
 
 
-def main() -> int:
-    unknown = [a for a in sys.argv[1:] if a != "--all"]
-    if unknown:
-        print(f"check_commit.py: unknown argument(s) {unknown}; the only option is --all")
-        return 2
-    check_all = "--all" in sys.argv
-    files = candidate_files(check_all)
-    problems: list[str] = []
+def published_model(path: Path) -> bool:
+    """Allow only explicitly catalogued, checksum-matching published policies."""
+    if not path.parts or path.parts[0] != "trained_models" or path.suffix.lower() not in {".zip", ".pkl"}:
+        return False
+    try:
+        catalog = json.loads(Path("trained_models/catalog.json").read_text(encoding="utf-8"))
+        record = catalog["files"][path.relative_to("trained_models").as_posix()]
+        return (path.stat().st_size == record["bytes"]
+                and hashlib.sha256(path.read_bytes()).hexdigest() == record["sha256"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
 
+
+def check(files) -> list[str]:
+    """Per-file problems (type, folder, size, secrets) for the given paths."""
+    problems: list[str] = []
     for f in files:
         p = Path(f)
         if not p.is_file():
             continue
-        if p.suffix.lower() in FORBIDDEN_SUFFIXES:
+        if p.suffix.lower() in FORBIDDEN_SUFFIXES and not published_model(p):
             problems.append(f"{f}: forbidden file type ({p.suffix})")
-        if FORBIDDEN_PARTS.intersection(p.parts):
+        if FORBIDDEN_PARTS.intersection(p.parts) or any(part.startswith(".venv") for part in p.parts):
             problems.append(f"{f}: inside a folder that must never be committed")
+        if p.name == ".env" or p.name.startswith(".env.") or p.suffix.lower() == ".env":
+            problems.append(f"{f}: environment file (may hold secrets)")
         size_mb = p.stat().st_size / 1e6
         if size_mb > MAX_MB:
             problems.append(f"{f}: {size_mb:.1f} MB > {MAX_MB} MB limit")
@@ -66,6 +77,17 @@ def main() -> int:
                 if pat.search(text):
                     problems.append(f"{f}: looks like it contains a secret ({pat.pattern[:30]}...)")
                     break
+    return problems
+
+
+def main() -> int:
+    unknown = [a for a in sys.argv[1:] if a != "--all"]
+    if unknown:
+        print(f"check_commit.py: unknown argument(s) {unknown}; the only option is --all")
+        return 2
+    check_all = "--all" in sys.argv
+    files = candidate_files(check_all)
+    problems = check(files)
 
     # Ignored files that were force-added.
     if files:

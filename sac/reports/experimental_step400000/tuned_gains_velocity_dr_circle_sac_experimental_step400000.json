@@ -1,0 +1,9 @@
+{
+  "mode": "velocity",
+  "task": "circle",
+  "cost": "position",
+  "cost_protocol": "stream-cost-v1",
+  "constraint_penalty_weight": 1000.0,
+  "controllers": {},
+  "note": "SAC-only diagnostic scoring; no classical gains were tuned or modified for this circle experiment."
+}

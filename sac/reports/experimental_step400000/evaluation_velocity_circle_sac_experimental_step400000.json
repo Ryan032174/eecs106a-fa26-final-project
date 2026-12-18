@@ -1,0 +1,37 @@
+{
+  "mode": "velocity",
+  "task": "circle",
+  "cost": "position",
+  "cost_protocol": "stream-cost-v1",
+  "constraint_penalty_weight": 1000.0,
+  "gains_file": "tuned_gains_velocity_dr_circle_sac_experimental_step400000.json",
+  "gains_sha256": "80cc8e46422277b06636100c725df1d6eab4d6d6877c037cc5ec2ea4e0c238d1",
+  "ppo_seeds": [],
+  "residual_seeds": null,
+  "sac_seeds": [
+    0
+  ],
+  "sac_dir": "sac/models/audit_step400000",
+  "sac_experimental": true,
+  "sac_checkpoints": {
+    "0": {
+      "timesteps": 400000,
+      "policy_sha256": "fa22eee7b1d87e40d0f3f4a1fc5c5416b631f8224d239dee3333f7cd6902f642",
+      "training_git_commit": "43a42ce71cd3289414454f42552414adb1bbf6a6",
+      "benchmark_profile": null,
+      "experimental_reward": "tracking-v3"
+    }
+  },
+  "heldout_seed": 9999,
+  "heldout_plants": 4,
+  "speeds": [
+    0.25,
+    0.5,
+    0.75,
+    1.0
+  ],
+  "sensor_noise_std": 1.5e-05,
+  "ood_payload_kg": 2.0,
+  "episodes": 20,
+  "failed_episodes": 0
+}

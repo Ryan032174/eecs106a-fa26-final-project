@@ -10,3 +10,6 @@
 *.jpg binary
 *.stl binary
 *.npz binary
+
+# Preserve published checkpoint bundles byte-for-byte for catalog checksums.
+trained_models/** -text

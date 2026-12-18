@@ -1,0 +1,27 @@
+{
+  "task": "circle",
+  "cost": "position",
+  "mode": "velocity",
+  "cost_protocol": "stream-cost-v1",
+  "constraint_protocol": "mpc-constraints-v1",
+  "constraint_penalty_weight": 1000.0,
+  "controllers": {
+    "PID+ModelFF (feasible ref)": [
+      {
+        "seed": 0,
+        "best_params": {
+          "kp": 30.0,
+          "ki": 500.0,
+          "kd": 1.0,
+          "i_limit": 0.05,
+          "rate_hz": 500.0,
+          "plan_w_ori": 0.01
+        }
+      }
+    ]
+  },
+  "base_selection": "fixed candidate; not tuned",
+  "configuration_source": "residual checkpoint's actual embedded base parameters",
+  "policy_sha256": "981fc39a1df76f2123dc856c08674b262a43a63f3294c469d45bc9dfc57952ed",
+  "normalization_sha256": "ba5e6c2746af1c3a3a87e944677972c8ba0190f560ef59c736115cfcaf793e57"
+}

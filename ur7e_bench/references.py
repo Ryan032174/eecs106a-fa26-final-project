@@ -5,8 +5,12 @@ offline to joint references q_ref, qd_ref, qdd_ref with damped-least-squares IK,
 so all controllers - classical or learned - receive identical joint references
 and an identical preview of the future.
 
-Two tasks (TASKS below):
+Tasks (TASKS below):
+* circle  - 5 cm radius in world y-z, two full turns with smooth speed ramps.
 * figure8 - figure-8 in the x-z plane; joint reference always within the speed limits.
+* figure8_tuck - the same figure-8 (same size, timing and fixed tool-down orientation) around
+            the TCP at the lab tuck pose (model.TUCK_Q) instead of HOME_Q: on the arm it
+            starts where the arm already rests, so no staged move from tuck is needed.
 * wrist   - the HARD task: a straight 10 cm sweep near the wrist singularity
             (wrist_2 close to 0). The tool moves at a modest speed (~0.3 m/s peak at
             speed 1.0), but the IK joint reference for wrist_1/wrist_3 exceeds the
@@ -25,9 +29,10 @@ import dataclasses
 import mujoco
 import numpy as np
 
-from .model import HOME_Q, NOMINAL, VELOCITY_LIMITS, build_model
+from .model import HOME_Q, NOMINAL, TUCK_Q, VELOCITY_LIMITS, build_model
 
 REF_DT = 0.001  # reference sampled at the physics rate
+CIRCLE_CONFIG = dict(radius_m=0.05, base_period_s=2.0, plane="yz", n_periods=2.0, ramp_s=1.0)
 
 
 @dataclasses.dataclass
@@ -109,6 +114,7 @@ def figure_eight(
     n_periods: float = 2.0,
     t_ramp: float = 1.0,
     q_start: np.ndarray = HOME_Q,
+    name: str = "figure8",
 ) -> Reference:
     """Figure-8 (1:2 Lissajous) in the world x-z plane around the TCP position
     at q_start, with the tool orientation held fixed.
@@ -138,11 +144,20 @@ def figure_eight(
     qdd = np.gradient(qd, REF_DT, axis=0)
     qd[0] = qd[-1] = 0.0
     qdd[0] = qdd[-1] = 0.0
-    ref = Reference(t=t, q=Q, qd=qd, qdd=qdd, p=p, name=f"figure8_x{speed:g}", R=R0)
+    ref = Reference(t=t, q=Q, qd=qd, qdd=qdd, p=p, name=f"{name}_x{speed:g}", R=R0)
     peak = np.abs(qd).max(axis=0)
     if np.any(peak > VELOCITY_LIMITS):
         raise ValueError(f"speed {speed}: joint speed limit exceeded {peak}")
     return ref
+
+
+def figure_eight_tuck(speed: float = 1.0) -> Reference:
+    """The benchmark figure-8 (same amplitudes, period, ramps) around the TCP at the lab tuck
+    pose TUCK_Q. The tool points down there as at HOME_Q; the TCP is on the other side of the
+    base (y = -0.62 m instead of +0.49 m) with the elbow on the other branch. Starts at rest at
+    TUCK_Q and, like figure8, ends at rest 14.5 cm along x from its start (the speed ramps shorten
+    the total phase), about 0.21 rad from TUCK_Q in joint space. Name: figure8_tuck_x<speed>."""
+    return figure_eight(speed=speed, q_start=TUCK_Q, name="figure8_tuck")
 
 
 def wrist_sweep(
@@ -187,4 +202,101 @@ def wrist_sweep(
     return ref
 
 
-TASKS = {"figure8": figure_eight, "wrist": wrist_sweep}
+def circle(speed: float = 1.0) -> Reference:
+    """Closed, fixed-orientation circle using the shared CircleTrajectory primitive.
+
+    The documented CIRCLE_CONFIG is shared by training, validation and evaluation.
+    speed scales the cruise rate. Every episode starts/ends at rest at HOME_Q.
+    """
+    from scripts.trajectories import CircleTrajectory
+
+    if not np.isfinite(speed) or speed <= 0:
+        raise ValueError("circle speed must be finite and positive")
+    model = build_model(NOMINAL)
+    data = mujoco.MjData(model)
+    sid = model.site("tcp").id
+    data.qpos[:] = HOME_Q
+    mujoco.mj_forward(model, data)
+    T = np.eye(4)
+    T[:3, :3] = data.site_xmat[sid].reshape(3, 3)
+    T[:3, 3] = data.site_xpos[sid]
+    path = CircleTrajectory(T, radius=CIRCLE_CONFIG["radius_m"],
+                            period=CIRCLE_CONFIG["base_period_s"] / speed, plane=CIRCLE_CONFIG["plane"])
+    t, p, _ = path.rest_to_rest(CIRCLE_CONFIG["n_periods"], CIRCLE_CONFIG["ramp_s"], REF_DT)
+    Q = solve_ik(model, data, sid, p, T[:3, :3], HOME_Q)
+    qd = np.gradient(Q, REF_DT, axis=0)
+    qdd = np.gradient(qd, REF_DT, axis=0)
+    qd[[0, -1]] = 0.0
+    qdd[[0, -1]] = 0.0
+    peak = np.abs(qd).max(axis=0)
+    if np.any(peak > VELOCITY_LIMITS):
+        raise ValueError(f"circle speed {speed}: joint reference exceeds speed limits {peak}")
+    return Reference(t=t, q=Q, qd=qd, qdd=qdd, p=p, name=f"circle_x{speed:g}", R=T[:3, :3].copy())
+
+
+TASKS = {"circle": circle, "figure8": figure_eight, "figure8_tuck": figure_eight_tuck, "wrist": wrist_sweep}
+
+
+def feasible_joint_reference(ref: Reference, w_ori: float = 0.01, vel_limit: float | np.ndarray = None,
+                             acc_limit: float = 40.0, k_track: float = 50.0) -> Reference:
+    """Joint reference that respects joint speed and acceleration limits while staying
+    as close as possible to the task-space path (the "properly applied" input for
+    joint-space controllers on tasks whose IK reference is infeasible).
+
+    Offline, step by step at the reference rate, it solves a bounded least-squares
+    problem for the joint velocity qdot:
+
+        min || Jp qdot - (pdot_ref + k (p_ref - p)) ||_2^2 + w_ori || Jr qdot - k e_R ||_2^2
+            + 1e-6 || qdot ||_2^2
+        s.t. |qdot_i| <= vel_limit_i,  |qdot_i - qdot_prev_i| <= acc_limit * dt
+
+    with Jp, Jr the TCP position/rotation Jacobians of the nominal model and e_R the
+    orientation error (axis-angle, world frame). w_ori trades orientation against
+    position (units: m^2 per rad^2). Uses only the reference (known in advance, as the
+    IK reference already is); the task, its timing and the evaluation are unchanged.
+    Returns a copy of ref with q, qd, qdd replaced.
+    """
+    from scipy.optimize import lsq_linear
+
+    model = build_model(NOMINAL)
+    data = mujoco.MjData(model)
+    sid = model.site("tcp").id
+    dt = float(ref.t[1] - ref.t[0])
+    vlim = np.broadcast_to(VELOCITY_LIMITS * 0.95 if vel_limit is None else vel_limit, (6,)).astype(float)
+    pdot = np.gradient(ref.p, dt, axis=0)
+    R_ref = ref.R
+    q = ref.q[0].copy()
+    qd_prev = np.zeros(6)
+    Q = np.empty_like(ref.q)
+    QD = np.empty_like(ref.q)
+    jp, jr = np.zeros((3, 6)), np.zeros((3, 6))
+    sw = np.sqrt(w_ori)
+    for k in range(len(ref.t)):
+        data.qpos[:] = q
+        mujoco.mj_kinematics(model, data)
+        mujoco.mj_comPos(model, data)
+        mujoco.mj_jacSite(model, data, jp, jr, sid)
+        p = data.site_xpos[sid]
+        target_v = pdot[k] + k_track * (ref.p[k] - p)
+        A = [jp]
+        b = [target_v]
+        if R_ref is not None and w_ori > 0:
+            R = data.site_xmat[sid].reshape(3, 3)
+            E = R_ref @ R.T
+            angle = np.arccos(np.clip((np.trace(E) - 1) / 2, -1.0, 1.0))
+            axis = np.array([E[2, 1] - E[1, 2], E[0, 2] - E[2, 0], E[1, 0] - E[0, 1]])
+            e_rot = axis * (0.5 if angle < 1e-6 else angle / (2 * np.sin(angle)))
+            A.append(sw * jr)
+            b.append(sw * k_track * e_rot)
+        A.append(1e-3 * np.eye(6))
+        b.append(np.zeros(6))
+        lo = np.maximum(-vlim, qd_prev - acc_limit * dt)
+        hi = np.minimum(vlim, qd_prev + acc_limit * dt)
+        qd = lsq_linear(np.vstack(A), np.concatenate(b), bounds=(lo, hi), method="bvls").x
+        Q[k], QD[k] = q, qd
+        q = q + dt * qd
+        qd_prev = qd
+    QDD = np.gradient(QD, dt, axis=0)
+    out = dataclasses.replace(ref, q=Q, qd=QD, qdd=QDD, name=ref.name + "_feasible")
+    out.limit_ratio = float((np.abs(QD).max(axis=0) / VELOCITY_LIMITS).max())
+    return out
